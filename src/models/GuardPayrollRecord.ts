@@ -17,6 +17,8 @@ export interface IPrimarySiteSnapshot {
   siteId: mongoose.Types.ObjectId;
   siteName: string;
   siteCode?: string;
+  /** Which agreed rate tier priced this guard: GUARD or SUPERVISOR (site leader). */
+  role?: 'GUARD' | 'SUPERVISOR';
   taxCenter?: string;
   pensionCenter?: string;
   compensationAmount: number;
@@ -44,6 +46,7 @@ export interface IAdditionalSiteSnapshot {
   siteId: mongoose.Types.ObjectId;
   siteName: string;
   siteCode?: string;
+  role?: 'GUARD' | 'SUPERVISOR';
   taxCenter?: string;
   pensionCenter?: string;
   compensationAmount: number;
@@ -111,6 +114,7 @@ const guardPayrollRecordSchema = new Schema<IGuardPayrollRecord>(
       siteId: { type: Schema.Types.ObjectId, ref: 'Site', required: true },
       siteName: { type: String, required: true },
       siteCode: { type: String },
+      role: { type: String, enum: ['GUARD', 'SUPERVISOR'], default: 'GUARD' },
       taxCenter: { type: String },
       pensionCenter: { type: String },
       compensationAmount: { type: Number, required: true },
@@ -137,6 +141,7 @@ const guardPayrollRecordSchema = new Schema<IGuardPayrollRecord>(
       siteId: { type: Schema.Types.ObjectId, ref: 'Site', required: true },
       siteName: { type: String, required: true },
       siteCode: { type: String },
+      role: { type: String, enum: ['GUARD', 'SUPERVISOR'], default: 'GUARD' },
       taxCenter: { type: String },
       pensionCenter: { type: String },
       compensationAmount: { type: Number, required: true },

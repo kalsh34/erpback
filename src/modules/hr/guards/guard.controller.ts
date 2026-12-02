@@ -109,6 +109,15 @@ export class GuardController {
     } catch (error) { next(error); }
   }
 
+  static async changeAssignmentRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await GuardService.changeAssignmentRole(req.params.assignmentId, req.body, {
+        userId: req.user?.userId || '', ip: req.ip, ua: req.get('user-agent'),
+      });
+      res.json({ success: true, data });
+    } catch (error) { next(error); }
+  }
+
   static async setPrimarySite(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const assignment = await GuardService.setPrimarySite(req.params.guardId, req.body.siteId, {

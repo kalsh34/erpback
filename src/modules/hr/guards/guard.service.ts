@@ -103,8 +103,10 @@ export class GuardService {
     if (isPrimary && primaryRows.some((r) => !r.effectiveTo || assignmentDay(r.effectiveTo) >= assignmentDay(effectiveFrom))) {
       throw ApiError.conflict('A primary assignment already covers today. Correct its effective dates before adding another primary.');
     }
+    // The roster position is the default post; an explicit role in the request wins.
+    const role: 'GUARD' | 'SUPERVISOR' = data.role || (profile?.position === GuardPosition.SITE_LEADER ? 'SUPERVISOR' : 'GUARD');
     const assignment = await PrimarySiteAssignment.create({
-      guardId: data.guardId, siteId: data.siteId, role: data.role || 'GUARD',
+      guardId: data.guardId, siteId: data.siteId, role,
       isPrimary,
       standardMonthlyHours: 240, hourlyRate: profile?.rate || 0,
       transportAllowance: profile?.transportAllowance || 0, effectiveFrom, isCurrent: true,
@@ -114,9 +116,9 @@ export class GuardService {
       await employee.save();
     }
     if (auditCtx) {
-      AuditService.log({ userId: auditCtx.userId, action: 'GUARD_ASSIGN_SITE', entity: 'PrimarySiteAssignment', entityId: assignment._id.toString(), newValues: { guardId: data.guardId, siteId: data.siteId, role: data.role || 'GUARD', isPrimary }, ipAddress: auditCtx.ip, userAgent: auditCtx.ua });
+      AuditService.log({ userId: auditCtx.userId, action: 'GUARD_ASSIGN_SITE', entity: 'PrimarySiteAssignment', entityId: assignment._id.toString(), newValues: { guardId: data.guardId, siteId: data.siteId, role, isPrimary }, ipAddress: auditCtx.ip, userAgent: auditCtx.ua });
     }
-    eventBus.emit('hr.guard.siteAssigned', { guardId: data.guardId, siteId: data.siteId, assignmentId: assignment._id, role: data.role || 'GUARD', isPrimary });
+    eventBus.emit('hr.guard.siteAssigned', { guardId: data.guardId, siteId: data.siteId, assignmentId: assignment._id, role, isPrimary });
     return assignment;
   }
 
@@ -185,9 +187,12 @@ export class GuardService {
   }
 
   /** Explicit correction preserves IDs and requires a reason; never deletes history. */
-  static async correctAssignment(assignmentId: string, input: { effectiveFrom: string; effectiveTo?: string | null; isPrimary: boolean; reason: string }, auditCtx: { userId: string; ip?: string; ua?: string }) {
+  static async correctAssignment(assignmentId: string, input: { effectiveFrom: string; effectiveTo?: string | null; isPrimary: boolean; role?: 'GUARD' | 'SUPERVISOR'; reason: string }, auditCtx: { userId: string; ip?: string; ua?: string }) {
     if (!input.reason?.trim()) throw ApiError.badRequest('A reason is required for assignment history correction.');
     if (typeof input.isPrimary !== 'boolean') throw ApiError.badRequest('Specify whether this assignment is primary.');
+    if (input.role !== undefined && input.role !== 'GUARD' && input.role !== 'SUPERVISOR') {
+      throw ApiError.badRequest('Role must be GUARD or SUPERVISOR.');
+    }
     const parse = (value: string) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw ApiError.badRequest('Assignment dates must use YYYY-MM-DD.');
       const date = new Date(`${value}T00:00:00.000Z`);
@@ -212,11 +217,129 @@ export class GuardService {
         throw ApiError.conflict('The correction still overlaps another primary assignment. End the older interval before the next start date.');
       }
       row.effectiveFrom = from; row.effectiveTo = to; row.isPrimary = input.isPrimary;
+      if (input.role) row.role = input.role;
       row.isCurrent = !to;
       await row.save();
       await AuditService.log({ ...auditCtx, action: 'GUARD_ASSIGNMENT_HISTORY_CORRECT', entity: 'PrimarySiteAssignment', entityId: assignmentId,
         oldValues: { ...oldValues }, newValues: { ...row.toObject() }, reason: input.reason.trim(), ipAddress: auditCtx.ip, userAgent: auditCtx.ua });
       return row;
+    });
+  }
+
+  /**
+   * Change a guard's POST at a site (normal guard → site leader or back) from
+   * the 1st of a month. Payroll prices that month from the tier the role
+   * selects, so a mid-month swap is refused: monthly totals cannot split a post.
+   *
+   * The current interval is closed the day before and a new interval is created
+   * with the new role — history is never overwritten. Using the assignment's own
+   * start date amends that interval retroactively instead (still audited).
+   */
+  static async changeAssignmentRole(
+    assignmentId: string,
+    input: { role?: 'GUARD' | 'SUPERVISOR'; effectiveFrom?: string; reason?: string },
+    auditCtx: { userId: string; ip?: string; ua?: string }
+  ) {
+    if (!input.reason?.trim()) throw ApiError.badRequest('A reason is required for a role change.');
+    if (input.role !== 'GUARD' && input.role !== 'SUPERVISOR') throw ApiError.badRequest('Role must be GUARD or SUPERVISOR.');
+    const rawDate = input.effectiveFrom;
+    if (!rawDate || !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) throw ApiError.badRequest('Effective date must use YYYY-MM-DD.');
+    const effectiveFrom = new Date(`${rawDate}T00:00:00.000Z`);
+    if (!Number.isFinite(effectiveFrom.getTime()) || assignmentDay(effectiveFrom) !== rawDate) {
+      throw ApiError.badRequest('Invalid effective date.');
+    }
+    if (effectiveFrom.getUTCDate() !== 1) {
+      throw ApiError.badRequest('A role change must start on the 1st of a month — monthly payroll cannot split a post change inside one month.');
+    }
+    const newRole = input.role;
+
+    return payrollTransaction(async () => {
+      const row = await PrimarySiteAssignment.findById(assignmentId);
+      if (!row) throw ApiError.notFound('Assignment not found');
+      if (!row.isCurrent) throw ApiError.conflict('This assignment is already closed. Use the audited history correction to change its role.');
+
+      const oldRole: 'GUARD' | 'SUPERVISOR' = row.role === 'SUPERVISOR' ? 'SUPERVISOR' : 'GUARD';
+      if (oldRole === newRole) {
+        throw ApiError.conflict(`This assignment is already the ${newRole === 'SUPERVISOR' ? 'site leader' : 'guard'} role from ${assignmentDay(row.effectiveFrom)}.`);
+      }
+      if (assignmentDay(effectiveFrom) < assignmentDay(row.effectiveFrom)) {
+        throw ApiError.badRequest('The role change cannot start before the assignment itself. Use the audited history correction for a backdated fix.');
+      }
+      await Employee.updateOne({ _id: row.guardId }, { $inc: { __v: 1 } });
+      await this.assertAssignmentPeriodUnlocked(effectiveFrom);
+
+      const periodKey = assignmentDay(effectiveFrom).slice(0, 7);
+      const editableRun = await GuardPayrollRun.exists({
+        periodKey,
+        status: { $in: ['DRAFT', 'CALCULATED', 'RETURNED'] },
+      });
+
+      const oldValues = {
+        role: oldRole,
+        effectiveFrom: assignmentDay(row.effectiveFrom),
+        effectiveTo: row.effectiveTo ? assignmentDay(row.effectiveTo) : null,
+      };
+
+      let result = row;
+      let split = false;
+      if (assignmentDay(effectiveFrom) === assignmentDay(row.effectiveFrom)) {
+        // The change applies to this interval from its own first day.
+        row.role = newRole;
+        await row.save();
+      } else {
+        split = true;
+        const endDate = new Date(effectiveFrom.getTime() - 86400000);
+        const values = row.toObject();
+        row.effectiveTo = endDate;
+        row.isCurrent = false;
+        await row.save();
+        const { _id, createdAt, updatedAt, __v, ...rest } = values;
+        result = await PrimarySiteAssignment.create({
+          ...rest,
+          role: newRole,
+          effectiveFrom,
+          effectiveTo: null,
+          isCurrent: true,
+        });
+      }
+
+      // Keep the roster label aligned with the payroll post at the primary site.
+      if (result.isPrimary) {
+        await GuardProfile.updateOne(
+          { employeeId: result.guardId },
+          { $set: { position: newRole === 'SUPERVISOR' ? GuardPosition.SITE_LEADER : GuardPosition.GUARD } }
+        );
+      }
+
+      await AuditService.log({
+        ...auditCtx,
+        action: 'GUARD_ASSIGNMENT_ROLE_CHANGE',
+        entity: 'PrimarySiteAssignment',
+        entityId: assignmentId,
+        oldValues,
+        newValues: { role: newRole, effectiveFrom: assignmentDay(effectiveFrom), split },
+        reason: input.reason!.trim(),
+        ipAddress: auditCtx.ip,
+        userAgent: auditCtx.ua,
+      });
+      eventBus.emit('hr.guard.assignmentRoleChanged', {
+        guardId: result.guardId,
+        siteId: result.siteId,
+        assignmentId: result._id,
+        role: newRole,
+        effectiveFrom,
+      });
+
+      return {
+        assignment: result,
+        from: oldRole,
+        to: newRole,
+        effectiveFrom: assignmentDay(effectiveFrom),
+        split,
+        warning: editableRun
+          ? `Payroll for ${periodKey} is already calculated — return and recalculate it so this post change is priced.`
+          : undefined,
+      };
     });
   }
 

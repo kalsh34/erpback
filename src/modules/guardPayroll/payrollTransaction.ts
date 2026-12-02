@@ -4,10 +4,38 @@ import { ApiError } from '../../common/ApiError';
 // Mongoose 8 propagates the transaction session to queries inside this callback.
 mongoose.set('transactionAsyncLocalStorage', true);
 
+/**
+ * Payroll / assignment writes are atomic when MongoDB supports it: a replica set
+ * member (or mongos) runs them inside a real session transaction.
+ *
+ * A standalone `mongod` has no transaction support. Rather than make the whole
+ * payroll unusable there, the action runs without a session and logs a one-time
+ * warning — multi-step writes can then partially apply if a step fails. Set
+ * `PAYROLL_REQUIRE_TRANSACTIONS=true` to restore the hard refusal (the old 409)
+ * on servers that must never write payroll non-atomically.
+ */
+const requireTransactions = () => process.env.PAYROLL_REQUIRE_TRANSACTIONS === 'true';
+
+let warnedStandalone = false;
+
 export async function payrollTransaction<T>(operation: () => Promise<T>): Promise<T> {
   const hello = await mongoose.connection.db!.admin().command({ hello: 1 });
-  if (!hello.setName && hello.msg !== 'isdbgrid') {
+  const transactional = !!(hello.setName || hello.msg === 'isdbgrid');
+
+  if (transactional) return mongoose.connection.transaction(operation);
+
+  if (requireTransactions()) {
     throw ApiError.conflict('This action requires a MongoDB replica set for safe transactional payroll and assignment history. Configure transactions before proceeding; no records were changed.');
   }
-  return mongoose.connection.transaction(operation);
+
+  if (!warnedStandalone) {
+    warnedStandalone = true;
+    console.warn(
+      '[payroll] MongoDB is running as a standalone server (no replica set): payroll and assignment writes run WITHOUT a transaction. ' +
+        'If a step fails, check the affected records before retrying. Set PAYROLL_REQUIRE_TRANSACTIONS=true to block these actions instead, ' +
+        'or enable a single-node replica set for full ACID safety.'
+    );
+  }
+
+  return operation();
 }

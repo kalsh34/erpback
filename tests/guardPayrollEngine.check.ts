@@ -215,5 +215,42 @@ check('Base sums rounded pay components', fractional.pensionBase, 188.87);
 check('Employee pension rounds to cents', fractional.employeePension, 13.22);
 check('Employer pension rounds to cents', fractional.employerPension, 20.78);
 
+// ─────────────────────────────────────────────────────────────────────
+// ROLE TIERS — one site, two agreed amounts. A normal guard and its site
+// leader work the SAME 300 normal + 60 Sunday hours; the agreed rate tier is
+// what differs, so payroll must price each from its own row.
+section('Role tiers: equal hours, different agreed site compensation');
+function tierCase(compensationAmount: number, formula?: Partial<PayrollConfigNumbers>) {
+  return computeGuardPayroll({
+    primary: { siteId: 'siteA', compensationAmount, formula, hours: { normalHours: 300, holidayHours: 0, sundayHours: 60 } },
+    additionalSites: [],
+    config: CONFIG,
+    pensionEnrolled: true,
+    pension: { employeePercent: 7, employerPercent: 11 },
+    taxBrackets: STAFF_TAX_BRACKETS,
+    deductions: [],
+  });
+}
+const guardTier = tierCase(6391.2);
+const leaderTier = tierCase(9000);
+check('Same normal hours on both tiers', guardTier.primary.normalHours, leaderTier.primary.normalHours);
+check('Guard basic hourly (4431.23 / 208)', guardTier.primary.basicHourlyRate, 21.304);
+check('Site-leader basic hourly (6240 / 208)', leaderTier.primary.basicHourlyRate, 30);
+check('Guard normal pay (300 × 21.304)', guardTier.primary.normalPay, 6391.2);
+check('Site-leader normal pay (300 × 30)', leaderTier.primary.normalPay, 9000);
+check('Site-leader Sunday pay (60 × 37.50)', leaderTier.primary.sundayPay, 2250);
+check('Site-leader transport = 20% of remaining 7,800', leaderTier.primary.transportPaid, 1560);
+check('Site-leader pension base = normal + Sunday (transport excluded)', leaderTier.pensionBase, 11250);
+check('Site-leader employee pension (7%)', leaderTier.employeePension, 787.5);
+check('Site-leader taxable excludes transport', leaderTier.taxableEarnings, 11250);
+check('Site-leader income tax on 11,250', leaderTier.incomeTax, 2025);
+check('Site-leader net (12,810 − 787.50 − 2,025)', leaderTier.netPay, 9997.5);
+check('Equal hours, different pay', guardTier.netPay !== leaderTier.netPay, true);
+
+// A tier may carry its own formula (e.g. no transport for the leader post).
+const leaderNoTransport = tierCase(9000, { transportPercent: 0 });
+check('Per-tier transport override pays no transport', leaderNoTransport.primary.transportPaid, 0);
+check('Per-tier transport override leaves basic salary at remaining', leaderNoTransport.primary.basicSalary, 7800);
+
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

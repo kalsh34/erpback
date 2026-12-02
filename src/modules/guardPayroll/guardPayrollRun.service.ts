@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { createHash } from 'node:crypto';
-import { GuardSiteCompensation, ISiteFormulaOverride } from '../../models/GuardSiteCompensation';
+import { GuardSiteCompensation, ISiteFormulaOverride, CompensationRole, DEFAULT_COMPENSATION_ROLE } from '../../models/GuardSiteCompensation';
 import { EmployeeDeduction } from '../../models/EmployeeDeduction';
 import { resolveMonthlyPrimary } from './assignmentTimeline';
 import { payrollTransaction } from './payrollTransaction';
@@ -13,7 +13,7 @@ import { PrimarySiteAssignment } from '../../models/PrimarySiteAssignment';
 import { User } from '../../models/User';
 import { GuardMonthlyHoursService } from '../hr/guardAttendance/monthlyHours.service';
 import { GuardPayrollConfigService } from './guardPayrollConfig.service';
-import { SiteCompensationService } from './siteCompensation.service';
+import { SiteCompensationService, compensationKey, normalizeCompensationRole, tierLabel } from './siteCompensation.service';
 import { GuardPayrollLockService } from './guardPayrollLock.service';
 import { computeGuardPayroll, round2, SiteHoursBuckets } from './guardPayrollEngine';
 import { StatutoryService } from '../payrollCommon/statutory.service';
@@ -217,14 +217,17 @@ export class GuardPayrollRunService {
       const primarySite = primaryAssignment.siteId;
       const primarySiteId = (primarySite?._id || primarySite).toString();
 
-      const primaryCompensation = compensations.get(primarySiteId);
+      // The agreed amount is priced per (site, POST): the guard's effective role
+      // in this month selects the guard tier or the site-leader tier.
+      const primaryRole = normalizeCompensationRole(primaryAssignment.role);
+      const primaryCompensation = compensations.get(compensationKey(primarySiteId, primaryRole));
       if (!primaryCompensation) {
         problems.push({
           employeeId: guard._id,
           employeeCode: guard.employeeCode,
           guardName,
           code: 'NO_SITE_COMPENSATION',
-          message: `No compensation rate configured for primary site "${primarySite?.siteName || primarySiteId}"`,
+          message: `No ${tierLabel(primaryRole)} configured for primary site "${primarySite?.siteName || primarySiteId}" as ${primaryRole === 'SUPERVISOR' ? 'site leader' : 'guard'}`,
         });
         continue;
       }
@@ -249,7 +252,10 @@ export class GuardPayrollRunService {
       };
 
       const additionalSiteIds = new Set(additionalAssignments.map((a) => ((a.siteId as any)?._id || a.siteId).toString()));
-      const additionalSites: { siteId: string; compensationAmount: number; formula?: ISiteFormulaOverride; hours: SiteHoursBuckets }[] = [];
+      const additionalRoleBySite = new Map<string, CompensationRole>(
+        additionalAssignments.map((a) => [((a.siteId as any)?._id || a.siteId).toString(), normalizeCompensationRole(a.role)])
+      );
+      const additionalSites: { siteId: string; role: CompensationRole; compensationAmount: number; formula?: ISiteFormulaOverride; hours: SiteHoursBuckets }[] = [];
       const warnings2: IGuardPayrollRun['problems'] = [];
 
       let missingCompForAdditional = false;
@@ -275,7 +281,9 @@ export class GuardPayrollRunService {
           sundayHours: entryHours?.sundayHours || 0,
         };
         if (hours.normalHours + hours.holidayHours + hours.sundayHours === 0) continue;
-        const comp = compensations.get(siteEntry.siteId);
+        // Hours-only sites carry no assignment row, so they fall back to the guard tier.
+        const entryRole = additionalRoleBySite.get(siteEntry.siteId) || DEFAULT_COMPENSATION_ROLE;
+        const comp = compensations.get(compensationKey(siteEntry.siteId, entryRole));
         if (!comp) {
           // Warn but keep the guard: they still have a primary-site record to
           // pay. Previously this dropped the ENTIRE record and, since submit
@@ -287,12 +295,13 @@ export class GuardPayrollRunService {
             employeeCode: guard.employeeCode,
             guardName,
             code: 'NO_ADDITIONAL_SITE_COMPENSATION',
-            message: `No compensation rate for additional site "${siteMeta.get(siteEntry.siteId)?.siteName || siteEntry.siteId}" — hours at this site are NOT paid. Configure the rate, then recalculate.`,
+            message: `No ${tierLabel(entryRole)} for additional site "${siteMeta.get(siteEntry.siteId)?.siteName || siteEntry.siteId}" — hours at this site are NOT paid. Configure the rate, then recalculate.`,
           });
           continue;
         }
         additionalSites.push({
           siteId: siteEntry.siteId,
+          role: entryRole,
           compensationAmount: comp.compensationAmount,
           formula: comp.formula,
           hours,
@@ -350,6 +359,7 @@ export class GuardPayrollRunService {
         primarySite: {
           siteId: primarySiteId,
           siteName: primarySite?.siteName || '',
+          role: primaryRole,
           siteCode: primarySite?.siteCode,
           taxCenter: siteMeta.get(primarySiteId)?.taxCenter || '',
           pensionCenter: siteMeta.get(primarySiteId)?.pensionSite || '',
@@ -363,6 +373,7 @@ export class GuardPayrollRunService {
           siteId: site.siteId,
           siteName: siteMeta.get(site.siteId)?.siteName || '',
           siteCode: siteMeta.get(site.siteId)?.siteCode,
+          role: additionalRoleBySite.get(site.siteId) || DEFAULT_COMPENSATION_ROLE,
           compensationAmount: site.compensationAmount,
           otRate: site.otRate,
           normalHours: site.normalHours,
@@ -451,9 +462,9 @@ export class GuardPayrollRunService {
     const ids = guards.map(g => g._id);
     const [hours, assignments, contracts, rates, deductions, config, tax, pension] = await Promise.all([
       GuardMonthlyHoursService.getPayrollHours(year, month),
-      PrimarySiteAssignment.find({ guardId: { $in: ids }, effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).select('guardId siteId isPrimary effectiveFrom effectiveTo').sort({ _id: 1 }).lean(),
+      PrimarySiteAssignment.find({ guardId: { $in: ids }, effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).select('guardId siteId role isPrimary effectiveFrom effectiveTo').sort({ _id: 1 }).lean(),
       Contract.find({ employeeId: { $in: ids }, status: 'ACTIVE', contractStartDate: { $lte: end }, $or: [{ contractEndDate: null }, { contractEndDate: { $gte: start } }] }).select('employeeId contractStartDate contractEndDate pensionEnrolled contractType wage').sort({ _id: 1 }).lean(),
-      GuardSiteCompensation.find({ effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).select('siteId compensationAmount formula effectiveFrom effectiveTo').sort({ _id: 1 }).lean(),
+      GuardSiteCompensation.find({ effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).select('siteId role compensationAmount formula effectiveFrom effectiveTo').sort({ _id: 1 }).lean(),
       EmployeeDeduction.find({ employeeId: { $in: ids }, status: 'ACTIVE' }).sort({ _id: 1 }).lean(),
       GuardPayrollConfigService.getNumbers(), StatutoryService.getTaxTableForPeriod(start), StatutoryService.getPensionRuleForPeriod(start),
     ]);
@@ -476,7 +487,11 @@ export class GuardPayrollRunService {
     if (!tax?.brackets.length) issues.push({ code: 'MISSING_STATUTORY_CONFIG', message: 'Configure an effective Guard income tax table in Payroll Settings.' });
     if (!pension) issues.push({ code: 'MISSING_PENSION_RULE', message: 'Configure an effective Guard pension rule in Payroll Settings.' });
     const hello = await mongoose.connection.db!.admin().command({ hello: 1 });
-    if (!hello.setName && hello.msg !== 'isdbgrid') issues.push({ code: 'DATABASE_TRANSACTIONS', message: 'Payroll requires a MongoDB replica set for safe transactions. Ask your administrator to configure it.' });
+    // A standalone mongod cannot host transactions; payroll writes then run without
+    // a session (see payrollTransaction). Only strict mode blocks the run.
+    if (!hello.setName && hello.msg !== 'isdbgrid' && process.env.PAYROLL_REQUIRE_TRANSACTIONS === 'true') {
+      issues.push({ code: 'DATABASE_TRANSACTIONS', message: 'Payroll requires a MongoDB replica set for safe transactions. Ask your administrator to configure it.' });
+    }
     let rates = new Map<string, any>();
     try { rates = await SiteCompensationService.getForSites([...new Set(assignments.map(a => ((a.siteId as any)?._id || a.siteId).toString()))], start, end); }
     catch (e) { issues.push({ code: 'SITE_COMPENSATION_HISTORY', message: (e as Error).message }); }
@@ -488,10 +503,11 @@ export class GuardPayrollRunService {
       if (!contract || typeof contract.pensionEnrolled !== 'boolean' || (contract.pensionEnrolled && !pension)) issues.push({ code: 'MISSING_PENSION_ENROLLMENT', employeeCode: g.employeeCode, message: 'Confirm the effective contract and pension enrollment/rule.' });
       const hours = feed.guards.find(h => h.guardId === id);
       const sites = owned.map(a => {
-        const site: any = a.siteId, sid = (site?._id || site).toString(), h = hours?.sites.find(s => s.siteId === sid), rate = rates.get(sid);
+        const site: any = a.siteId, sid = (site?._id || site).toString(), h = hours?.sites.find(s => s.siteId === sid);
+        const role = normalizeCompensationRole(a.role), rate = rates.get(compensationKey(sid, role));
         if (!h) issues.push({ code: 'MISSING_ATTENDANCE', employeeCode: g.employeeCode, message: `Enter attendance for ${site?.siteName || sid} in ${periodKey}.` });
-        if (!rate) issues.push({ code: 'NO_SITE_COMPENSATION', employeeCode: g.employeeCode, message: `Configure effective compensation for ${site?.siteName || sid}.` });
-        return { siteId: sid, siteName: site?.siteName || sid, siteCode: site?.siteCode, isPrimary: !!a.isPrimary, compensationAmount: rate?.compensationAmount ?? null,
+        if (!rate) issues.push({ code: 'NO_SITE_COMPENSATION', employeeCode: g.employeeCode, message: `Configure the ${tierLabel(role)} for ${site?.siteName || sid} (${role === 'SUPERVISOR' ? 'site leader' : 'guard'}).` });
+        return { siteId: sid, siteName: site?.siteName || sid, siteCode: site?.siteCode, role, isPrimary: !!a.isPrimary, compensationAmount: rate?.compensationAmount ?? null,
           normalHours: h?.normalHours ?? 0, sundayHours: h?.sundayHours ?? 0, holidayHours: h?.holidayHours ?? 0, source: h?.source || 'MISSING' };
       });
       return { employeeId: id, employeeCode: g.employeeCode, guardName: `${g.firstName} ${g.lastName}`, sites };

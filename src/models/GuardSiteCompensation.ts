@@ -1,9 +1,19 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
+/** Which post the agreed amount prices. The guard's assignment role picks the tier. */
+export type CompensationRole = 'GUARD' | 'SUPERVISOR';
+export const COMPENSATION_ROLES: CompensationRole[] = ['GUARD', 'SUPERVISOR'];
+export const DEFAULT_COMPENSATION_ROLE: CompensationRole = 'GUARD';
+
 /**
- * GUARD SITE COMPENSATION — the agreed monthly compensation a site pays a
- * guard. Site-level (not per-guard) and effective-dated so historical payroll
- * stays accurate when rates change.
+ * GUARD SITE COMPENSATION — the agreed monthly compensation a site pays for a
+ * POST (normal guard vs site leader/supervisor). Site-level and effective-dated
+ * so historical payroll stays accurate when rates change.
+ *
+ * One current row per (site, role): a site can pay its guards 6,391.20 and its
+ * site leader 9,000 at the same time. Both tiers run through the same formula;
+ * the guard's effective-dated assignment role decides which row applies for the
+ * payroll month, so equal hours at one site can be priced differently.
  *
  * This is the ONLY rate source for guard payroll. The legacy duplicate fields
  * are deliberately NOT read by payroll:
@@ -19,8 +29,8 @@ import mongoose, { Schema, Document } from 'mongoose';
  *   Basic Hourly Rate      = Basic Salary / 208
  */
 /**
- * Optional PER-SITE formula overrides. Any missing number falls back to the
- * global GuardPayrollConfig singleton, so existing sites change nothing.
+ * Optional PER-TIER (per-row) formula overrides. Any missing number falls back
+ * to the global GuardPayrollConfig singleton, so existing rows change nothing.
  * Stored on the effective-dated compensation row so history stays accurate:
  * past payroll snapshots the resolved values it actually used.
  */
@@ -33,11 +43,13 @@ export interface ISiteFormulaOverride {
 
 export interface IGuardSiteCompensation extends Document {
   siteId: mongoose.Types.ObjectId;
+  /** Which post this amount prices; rows written before tiers existed are GUARD. */
+  role: CompensationRole;
   compensationAmount: number;
-  /** Optional per-site formula (divisors / transport %). Missing values fall back to global config. */
+  /** Optional per-row formula (divisors / transport %). Missing values fall back to global config. */
   formula?: ISiteFormulaOverride;
   effectiveFrom: Date;
-  /** null/undefined while this row is the current one. */
+  /** null/undefined while this row is the current one for its tier. */
   effectiveTo?: Date | null;
   isCurrent: boolean;
   notes?: string;
@@ -60,6 +72,7 @@ export interface IGuardSiteCompensation extends Document {
 const guardSiteCompensationSchema = new Schema<IGuardSiteCompensation>(
   {
     siteId: { type: Schema.Types.ObjectId, ref: 'Site', required: true },
+    role: { type: String, enum: COMPENSATION_ROLES, default: DEFAULT_COMPENSATION_ROLE, required: true },
     compensationAmount: {
       type: Number,
       required: true,
@@ -97,12 +110,13 @@ const guardSiteCompensationSchema = new Schema<IGuardSiteCompensation>(
   { timestamps: true }
 );
 
-guardSiteCompensationSchema.index({ siteId: 1, effectiveFrom: -1 });
-guardSiteCompensationSchema.index({ siteId: 1, isCurrent: 1 });
-// Hard rule: ONE current compensation rate per site. A rate may belong to one
-// site only — a site can never carry two current rows (DB-enforced).
+guardSiteCompensationSchema.index({ siteId: 1, role: 1, effectiveFrom: -1 });
+guardSiteCompensationSchema.index({ siteId: 1, role: 1, isCurrent: 1 });
+// Hard rule: ONE current compensation per (site, role). A site may hold a guard
+// tier and a site-leader tier at once, but never two current rows for one post
+// (DB-enforced).
 guardSiteCompensationSchema.index(
-  { siteId: 1 },
+  { siteId: 1, role: 1 },
   { unique: true, partialFilterExpression: { isCurrent: true } }
 );
 

@@ -1,6 +1,13 @@
 import mongoose from 'mongoose';
 import { payrollTransaction } from './payrollTransaction';
-import { GuardSiteCompensation, IGuardSiteCompensation, ISiteFormulaOverride } from '../../models/GuardSiteCompensation';
+import {
+  GuardSiteCompensation,
+  IGuardSiteCompensation,
+  ISiteFormulaOverride,
+  CompensationRole,
+  COMPENSATION_ROLES,
+  DEFAULT_COMPENSATION_ROLE,
+} from '../../models/GuardSiteCompensation';
 import { GuardPayrollConfigService } from './guardPayrollConfig.service';
 import { GuardPayrollRecord } from '../../models/GuardPayrollRecord';
 import { Site } from '../../models/Site';
@@ -8,15 +15,30 @@ import { ApiError } from '../../common/ApiError';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Map key for one rate tier: "siteId:GUARD" / "siteId:SUPERVISOR". */
+export const compensationKey = (siteId: string, role: CompensationRole) => `${siteId}:${role}`;
+
+/** Rows written before role tiers existed carry no role and belong to the guard tier. */
+export const normalizeCompensationRole = (role?: string | null): CompensationRole => {
+  if (role === undefined || role === null || role === '') return DEFAULT_COMPENSATION_ROLE;
+  if ((COMPENSATION_ROLES as string[]).includes(role)) return role as CompensationRole;
+  throw ApiError.badRequest(`Unknown compensation role "${role}" — expected ${COMPENSATION_ROLES.join(' or ')}`);
+};
+
+/** Human label used in payroll blockers and readiness rows. */
+export const tierLabel = (role: CompensationRole) =>
+  role === 'SUPERVISOR' ? 'site-leader rate' : 'guard rate';
+
 /**
- * SITE COMPENSATION SERVICE — effective-dated agreed compensation per site.
+ * SITE COMPENSATION SERVICE — effective-dated agreed compensation per site AND
+ * post (normal guard vs site leader).
  *
  * The compensation amount is the payroll source of truth. Historical payroll
- * stays accurate because each payroll record snapshots the amount used, and
- * lookups always resolve the row that was in force for the payroll month.
+ * stays accurate because each payroll record snapshots the amount and role used,
+ * and lookups always resolve the row that was in force for the payroll month.
  */
 export class SiteCompensationService {
-  /** Effective formula numbers for one compensation row (per-site overrides · global config fallback). */
+  /** Effective formula numbers for one compensation row (per-row overrides · global config fallback). */
   static async formulaFor(row: IGuardSiteCompensation): Promise<ISiteFormulaOverride> {
     const global = await GuardPayrollConfigService.getNumbers();
     return {
@@ -27,7 +49,7 @@ export class SiteCompensationService {
     };
   }
 
-  /** Batched per-site formula numbers: Map<siteIdString, ISiteFormulaOverride>. */
+  /** Batched per-row formula numbers: Map<"siteId:role", ISiteFormulaOverride>. */
   static async formulaForSites(rows: IGuardSiteCompensation[]): Promise<Map<string, ISiteFormulaOverride>> {
     const needsGlobal = rows.some((r) =>
       r.formula?.transportPercent === undefined ||
@@ -37,7 +59,7 @@ export class SiteCompensationService {
     const global = needsGlobal ? await GuardPayrollConfigService.getNumbers() : null;
     const result = new Map<string, ISiteFormulaOverride>();
     for (const row of rows) {
-      result.set(row.siteId.toString(), {
+      result.set(compensationKey(row.siteId.toString(), normalizeCompensationRole(row.role)), {
         transportPercent: row.formula?.transportPercent ?? global?.transportPercent!,
         standardMonthlyHours: row.formula?.standardMonthlyHours ?? global?.standardMonthlyHours!,
         sundayStructuralHours: row.formula?.sundayStructuralHours ?? global?.sundayStructuralHours!,
@@ -53,7 +75,7 @@ export class SiteCompensationService {
     const formulas = await this.formulaForSites(rows);
     return rows.map((row) => {
       const doc = row.toObject();
-      (doc as any).formula = formulas.get(row.siteId.toString());
+      (doc as any).formula = formulas.get(compensationKey(row.siteId.toString(), normalizeCompensationRole(row.role)));
       return doc as IGuardSiteCompensation & { formula: ISiteFormulaOverride };
     });
   }
@@ -70,22 +92,23 @@ export class SiteCompensationService {
     const formulas = await this.formulaForSites(rows);
     return rows.map((row) => {
       const doc = row.toObject();
-      (doc as any).formula = formulas.get(row.siteId.toString());
+      (doc as any).formula = formulas.get(compensationKey(row.siteId.toString(), normalizeCompensationRole(row.role)));
       return doc as typeof row & { formula: ISiteFormulaOverride };
     });
   }
 
   /**
-   * Record a new compensation amount for a site. The previous current row is
-   * closed the day before the new row starts — history is never overwritten.
+   * Record a new compensation amount for a site's POST. The previous current
+   * row of that same tier is closed the day before the new row starts — history
+   * is never overwritten, and the other tier is untouched.
    */
-  static async create(input: { siteId: string; compensationAmount: number; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
+  static async create(input: { siteId: string; role?: string | null; compensationAmount: number; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
     return payrollTransaction(async () => {
       await Site.updateOne({ _id: input.siteId }, { $inc: { __v: 1 } });
       return this.createTransactional(input);
     });
   }
-  private static async createTransactional(input: { siteId: string; compensationAmount: number; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
+  private static async createTransactional(input: { siteId: string; role?: string | null; compensationAmount: number; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
     if (!input.siteId) throw ApiError.badRequest('siteId is required');
     if (typeof input.compensationAmount !== 'number' || !Number.isFinite(input.compensationAmount) || input.compensationAmount <= 0) {
       throw ApiError.badRequest('compensationAmount must be greater than 0');
@@ -93,23 +116,24 @@ export class SiteCompensationService {
     if (!input.effectiveFrom) throw ApiError.badRequest('effectiveFrom is required');
     const effectiveFrom = new Date(input.effectiveFrom);
     if (isNaN(effectiveFrom.getTime())) throw ApiError.badRequest('effectiveFrom is not a valid date');
+    const role = normalizeCompensationRole(input.role);
 
     const site = await Site.findById(input.siteId);
     if (!site) throw ApiError.notFound('Site not found');
 
-    const current = await GuardSiteCompensation.findOne({ siteId: input.siteId, isCurrent: true });
+    const current = await GuardSiteCompensation.findOne({ siteId: input.siteId, role, isCurrent: true });
 
-    // Self-heal on every write: a site must hold exactly ONE current rate. If
-    // stray legacy/raced rows are also flagged current for this site, retire
-    // them so the unique index and lookups stay unambiguous. History rows are
-    // never deleted; the row we go on to amend/create remains the rate in force.
+    // Self-heal on every write: a site may hold exactly ONE current rate per
+    // role. If stray legacy/raced rows are also flagged current for this tier,
+    // retire them so the unique index and lookups stay unambiguous. History rows
+    // are never deleted; the row we go on to amend/create remains the rate in force.
     const strayQuery = current
-      ? { siteId: input.siteId, isCurrent: true, _id: { $ne: current._id } }
-      : { siteId: input.siteId, isCurrent: true };
+      ? { siteId: input.siteId, role, isCurrent: true, _id: { $ne: current._id } }
+      : { siteId: input.siteId, role, isCurrent: true };
     const strays = await GuardSiteCompensation.updateMany(strayQuery, { $set: { isCurrent: false } });
     if (strays.modifiedCount > 0) {
       console.warn(
-        `[siteCompensation] Retired ${strays.modifiedCount} duplicate current rate(s) for site ${input.siteId} before recording a new rate`
+        `[siteCompensation] Retired ${strays.modifiedCount} duplicate current ${tierLabel(role)} row(s) for site ${input.siteId} before recording a new rate`
       );
     }
 
@@ -138,7 +162,7 @@ export class SiteCompensationService {
     }
 
     if (current && current.effectiveFrom.getTime() >= effectiveFrom.getTime()) {
-      throw ApiError.badRequest('A later compensation is already current — add a new row after its effective date');
+      throw ApiError.badRequest(`A later ${tierLabel(role)} is already current — add a new row after its effective date`);
     }
 
     if (current) {
@@ -148,12 +172,13 @@ export class SiteCompensationService {
       await current.save();
     }
 
-    // Only the supplied per-site values are stored; missing ones stay
-    // undefined and resolve to the global config at calculation time.
+    // Only the supplied per-row values are stored; missing ones stay undefined
+    // and resolve to the global config at calculation time.
     const formula = input.formula ? normalizeFormula(input.formula) : undefined;
 
     return GuardSiteCompensation.create({
       siteId: input.siteId,
+      role,
       compensationAmount: Math.round(input.compensationAmount * 100) / 100,
       effectiveFrom,
       effectiveTo: null,
@@ -166,8 +191,8 @@ export class SiteCompensationService {
   }
 
   /**
-   * Delete a compensation row. Only allowed when it is NOT the current row and
-   * no payroll record was calculated with it.
+   * Delete a compensation row. Only allowed when it is NOT the current row of
+   * its tier and no payroll record was calculated with it.
    */
   static async remove(id: string) {
     const row = await GuardSiteCompensation.findById(id);
@@ -185,18 +210,20 @@ export class SiteCompensationService {
   }
 
   /**
-   * The compensation in force for a site across a payroll month window.
+   * The compensation in force for ONE (site, role) across a payroll month.
    * Throws when missing or when rows overlap (bad configuration).
    */
-  static async resolveForPeriod(siteId: string, periodStart: Date, periodEnd: Date): Promise<IGuardSiteCompensation> {
+  static async resolveForPeriod(siteId: string, role: CompensationRole | string | null | undefined, periodStart: Date, periodEnd: Date): Promise<IGuardSiteCompensation> {
+    const normalizedRole = normalizeCompensationRole(role);
     const rows = await GuardSiteCompensation.find({
       siteId,
+      role: normalizedRole,
       effectiveFrom: { $lte: periodEnd },
       $or: [{ effectiveTo: null }, { effectiveTo: { $gte: periodStart } }],
     }).sort({ effectiveFrom: -1 });
 
     if (rows.length === 0) {
-      throw ApiError.badRequest('No site compensation is configured for this payroll period');
+      throw ApiError.badRequest(`No ${tierLabel(normalizedRole)} is configured for this site in the payroll period`);
     }
     if (rows.length > 1) {
       throw ApiError.badRequest('Overlapping site compensation rows are configured for this period — fix the site compensation history');
@@ -204,9 +231,14 @@ export class SiteCompensationService {
     return rows[0];
   }
 
+  /** Roles are resolved from the guard's assignment; legacy rows resolve to GUARD. */
+  private static rowRole(row: IGuardSiteCompensation): CompensationRole {
+    return normalizeCompensationRole(row.role);
+  }
+
   /**
    * Batch lookup of compensations for multiple sites in a payroll window.
-   * Returns Map<siteIdString, IGuardSiteCompensation>.
+   * Returns Map<"siteId:role", IGuardSiteCompensation>.
    */
   static async getForSites(siteIds: string[], periodStart: Date, periodEnd?: Date): Promise<Map<string, IGuardSiteCompensation>> {
     const end = periodEnd || new Date(periodStart.getFullYear(), periodStart.getMonth() + 1, 0, 23, 59, 59, 999);
@@ -218,9 +250,10 @@ export class SiteCompensationService {
 
     const result = new Map<string, IGuardSiteCompensation>();
     for (const row of rows) {
-      const key = row.siteId.toString();
+      const role = this.rowRole(row);
+      const key = compensationKey(row.siteId.toString(), role);
       if (result.has(key)) {
-        throw ApiError.badRequest(`Site ${key} has multiple compensation rates in this payroll month. Resolve overlapping history or use segmented payroll for a mid-month rate change; no rate was selected arbitrarily.`);
+        throw ApiError.badRequest(`Site ${row.siteId} has multiple ${tierLabel(role)} rows in this payroll month. Resolve overlapping history or use segmented payroll for a mid-month rate change; no rate was selected arbitrarily.`);
       }
       result.set(key, row);
     }
@@ -244,7 +277,7 @@ function hasFormulaDelta(currentFormula: ISiteFormulaOverride | null | undefined
   );
 }
 
-/** Keep only finite, in-bounds values supplied for the per-site formula. */
+/** Keep only finite, in-bounds values supplied for the per-row formula. */
 function normalizeFormula(f?: ISiteFormulaOverride | null): ISiteFormulaOverride {
   if (!f) return {};
   const out: ISiteFormulaOverride = {};
