@@ -19,6 +19,7 @@ import staffAttendanceRoutes from './modules/hr/staffAttendance/staffAttendance.
 import guardShiftRoutes from './modules/hr/guardAttendance/guardShift.routes';
 import guardAttendanceRoutes from './modules/hr/guardAttendance/guardAttendance.routes';
 import notificationRoutes from './modules/notifications/notification.routes';
+import sosRoutes from './modules/sos/sos.routes';
 import contractRoutes from './modules/hr/contracts/contract.routes';
 import siteNotesRoutes from './modules/hr/sites/siteNotes.routes';
 import shiftRoutes from './modules/hr/shifts/shift.routes';
@@ -81,6 +82,7 @@ app.use('/api/staff-attendance', staffAttendanceRoutes);
 app.use('/api/attendance/shifts', guardShiftRoutes); // before /api/attendance so /shifts/* wins over /:id/*
 app.use('/api/attendance', guardAttendanceRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/sos', sosRoutes);
 app.use('/api/contracts', contractRoutes);
 app.use('/api/site-notes', siteNotesRoutes);
 app.use('/api/shifts', shiftRoutes);

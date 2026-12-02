@@ -227,6 +227,9 @@ export const PERMISSIONS = {
   GUARD_ATTENDANCE_MANAGE: 'guard-attendance.manage',
   GUARD_ATTENDANCE_FUTURE: 'guard-attendance.future',
   GUARD_ATTENDANCE_SELF: 'guard-attendance.self',
+  SOS_RAISE: 'sos.raise',
+  SOS_READ: 'sos.read',
+  SOS_MANAGE: 'sos.manage',
   STAFF_ATTENDANCE_MANAGE: 'staff-attendance.manage',
   GUARD_PAYROLL_READ: 'guard-payroll.read',
   GUARD_PAYROLL_RATES: 'guard-payroll.rates',
@@ -356,6 +359,9 @@ export const MODULE_ACCESS: { key: string; label: string; permissions: Permissio
       PERMISSIONS.GUARD_ATTENDANCE_MANAGE,
       PERMISSIONS.GUARD_ATTENDANCE_FUTURE,
       PERMISSIONS.GUARD_ATTENDANCE_SELF,
+      PERMISSIONS.SOS_RAISE,
+      PERMISSIONS.SOS_READ,
+      PERMISSIONS.SOS_MANAGE,
       PERMISSIONS.ROTATION_READ,
       PERMISSIONS.ROTATION_MANAGE,
       PERMISSIONS.ROTATION_GENERATE,
@@ -516,6 +522,9 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     // proforma approval/issuing and discount approval (see PROFORMA_* comment).
     PERMISSIONS.PROFORMA_ISSUE,
     PERMISSIONS.PROFORMA_DISCOUNT,
+    PERMISSIONS.SOS_RAISE,
+    PERMISSIONS.SOS_READ,
+    PERMISSIONS.SOS_MANAGE,
   ],
   [UserRole.SYSTEM_ADMIN]: [
     PERMISSIONS.USER_CREATE,
@@ -551,6 +560,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     PERMISSIONS.PRODUCT_MANAGE,
     PERMISSIONS.GRN_MANAGE,
     PERMISSIONS.BILL_MANAGE,
+    PERMISSIONS.SOS_READ,
   ],
   [UserRole.HR_ADMIN]: [
     PERMISSIONS.USER_READ,
@@ -596,6 +606,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     PERMISSIONS.PURCHASE_READ,
     PERMISSIONS.CONTACT_READ,
     PERMISSIONS.PRODUCT_READ,
+    PERMISSIONS.SOS_READ,
+    PERMISSIONS.SOS_MANAGE,
   ],
   [UserRole.FINANCE_OFFICER]: [
     PERMISSIONS.USER_READ,
@@ -663,12 +675,15 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     PERMISSIONS.CONTACT_READ,
     PERMISSIONS.PRODUCT_READ,
     PERMISSIONS.GRN_MANAGE,
+    PERMISSIONS.SOS_READ,
+    PERMISSIONS.SOS_MANAGE,
   ],
   [UserRole.GUARD]: [
     PERMISSIONS.EMPLOYEE_READ,
     PERMISSIONS.SITE_READ,
     PERMISSIONS.GUARD_PAYROLL_READ,
     PERMISSIONS.GUARD_ATTENDANCE_SELF,
+    PERMISSIONS.SOS_RAISE,
   ],
   [UserRole.HEAD]: [
     PERMISSIONS.USER_READ,
@@ -693,6 +708,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     PERMISSIONS.PURCHASE_APPROVE,
     PERMISSIONS.CONTACT_READ,
     PERMISSIONS.PRODUCT_READ,
+    PERMISSIONS.SOS_READ,
     // Phase C policy: HEAD is the site's manager-approval role (purchases,
     // rotations, payroll) — it is the authorized proforma approver/issuer and
     // discount approver. Deliberately NOT granted via the marketing bundle.
@@ -717,6 +733,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     PERMISSIONS.ROTATION_READ,
     PERMISSIONS.CONTRACT_READ,
     PERMISSIONS.GUARANTOR_READ,
+    PERMISSIONS.SOS_READ,
     // ROTATION_APPROVE intentionally NOT granted: the CEO role is strictly
     // read-only (no business mutations of any kind, rotations included).
   ],
