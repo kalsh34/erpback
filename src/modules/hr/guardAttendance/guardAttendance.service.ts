@@ -358,6 +358,7 @@ export class GuardAttendanceService {
           _id: guard._id,
           employeeCode: guard.employeeCode,
           firstName: guard.firstName,
+          middleName: guard.middleName,
           lastName: guard.lastName,
           status: guard.status,
         },
@@ -412,7 +413,7 @@ export class GuardAttendanceService {
         totalHours: Math.round((s.normalHours + s.sundayHours + s.holidayHours) * 100) / 100,
         dayCount: 0,
       }));
-      return { guard: { _id: guard._id, employeeCode: guard.employeeCode, firstName: guard.firstName, lastName: guard.lastName, status: guard.status },
+      return { guard: { _id: guard._id, employeeCode: guard.employeeCode, firstName: guard.firstName, middleName: guard.middleName, lastName: guard.lastName, status: guard.status },
         primarySiteId, primarySiteName: primarySiteId ? sitesById.get(primarySiteId)?.siteName : null,
         sites, totalHours: Math.round(sites.reduce((n, s) => n + s.totalHours, 0) * 100) / 100,
         warnings: [primary.message, !hours ? 'No attendance recorded; no earnings will be generated.' : undefined].filter(Boolean),
@@ -484,7 +485,7 @@ export class GuardAttendanceService {
       });
       sites.sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.siteName.localeCompare(b.siteName));
       rows.push({
-        guard: { _id: guard._id, employeeCode: guard.employeeCode, firstName: guard.firstName, lastName: guard.lastName, status: guard.status },
+        guard: { _id: guard._id, employeeCode: guard.employeeCode, firstName: guard.firstName, middleName: guard.middleName, lastName: guard.lastName, status: guard.status },
         primarySiteId,
         sites,
         totalHours,
@@ -505,7 +506,7 @@ export class GuardAttendanceService {
       periodKey,
       config: this.getConfig(),
       rows,
-      missingAttendance: missingGuards.map((g) => ({ _id: g._id, employeeCode: g.employeeCode, firstName: g.firstName, lastName: g.lastName })),
+      missingAttendance: missingGuards.map((g) => ({ _id: g._id, employeeCode: g.employeeCode, firstName: g.firstName, middleName: g.middleName, lastName: g.lastName })),
       grandTotal: Math.round(rows.reduce((s, r) => s + r.totalHours, 0) * 100) / 100,
     };
   }
@@ -566,7 +567,7 @@ export class GuardAttendanceService {
 
     return GuardAttendanceRecord.find(query)
       .populate('siteId', 'siteName siteCode')
-      .populate('guardId', 'employeeCode firstName lastName')
+      .populate('guardId', 'employeeCode firstName middleName lastName')
       .sort({ date: -1, createdAt: -1 })
       .limit(Math.min(filters.limit || 200, 500));
   }

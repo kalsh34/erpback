@@ -55,12 +55,15 @@ export interface IGuardSiteCompensation extends Document {
   notes?: string;
   createdBy?: mongoose.Types.ObjectId;
   updatedBy?: mongoose.Types.ObjectId;
-  /** Audit trail for same-day amendments of the current row. */
+  /** Audit trail for in-place corrections of a row (amount, formula and date). */
   changeHistory: {
     previousAmount: number;
     newAmount: number;
     previousFormula?: ISiteFormulaOverride | null;
     newFormula?: ISiteFormulaOverride | null;
+    /** Set when the effective date itself was corrected, so the move stays traceable. */
+    previousEffectiveFrom?: Date | null;
+    newEffectiveFrom?: Date | null;
     reason?: string;
     changedBy?: mongoose.Types.ObjectId;
     changedAt: Date;
@@ -102,6 +105,8 @@ const guardSiteCompensationSchema = new Schema<IGuardSiteCompensation>(
       newAmount: { type: Number, required: true },
       previousFormula: { type: Schema.Types.Mixed, default: null },
       newFormula: { type: Schema.Types.Mixed, default: null },
+      previousEffectiveFrom: { type: Date, default: null },
+      newEffectiveFrom: { type: Date, default: null },
       reason: { type: String, trim: true },
       changedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       changedAt: { type: Date, default: Date.now },

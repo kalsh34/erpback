@@ -16,6 +16,7 @@ router.get('/monthly', authorize(PERMISSIONS.GUARD_ATTENDANCE_READ), GuardAttend
 router.get('/monthly-sheet', authorize(PERMISSIONS.GUARD_ATTENDANCE_READ), GuardMonthlyHoursController.getSheet);
 router.post('/monthly-sheet', authorize(PERMISSIONS.GUARD_ATTENDANCE_MANAGE), GuardMonthlyHoursController.saveSheet);
 router.get('/monthly-sheet/payroll-hours', authorize(PERMISSIONS.GUARD_ATTENDANCE_READ), GuardMonthlyHoursController.getPayrollHours);
+router.get('/monthly-sheet/report', authorize(PERMISSIONS.GUARD_ATTENDANCE_READ), GuardMonthlyHoursController.getReport);
 router.get('/payroll-readiness', authorize(PERMISSIONS.GUARD_ATTENDANCE_READ), GuardAttendanceController.getPayrollReadiness);
 router.get('/records', authorize(PERMISSIONS.GUARD_ATTENDANCE_READ), GuardAttendanceController.listRecords);
 

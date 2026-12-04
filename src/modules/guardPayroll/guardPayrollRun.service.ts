@@ -510,7 +510,7 @@ export class GuardPayrollRunService {
         return { siteId: sid, siteName: site?.siteName || sid, siteCode: site?.siteCode, role, isPrimary: !!a.isPrimary, compensationAmount: rate?.compensationAmount ?? null,
           normalHours: h?.normalHours ?? 0, sundayHours: h?.sundayHours ?? 0, holidayHours: h?.holidayHours ?? 0, source: h?.source || 'MISSING' };
       });
-      return { employeeId: id, employeeCode: g.employeeCode, guardName: `${g.firstName} ${g.lastName}`, sites };
+      return { employeeId: id, employeeCode: g.employeeCode, guardName: [g.firstName, g.middleName, g.lastName].filter(Boolean).join(' '), sites };
     });
 
     // ── Blocker classification ─────────────────────────────────────

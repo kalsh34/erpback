@@ -67,6 +67,22 @@ export class GuardPayrollController {
     } catch (error) { next(error); }
   }
 
+  /** Correct an existing rate row in place (amount, date, notes, formula). */
+  static async updateCompensation(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { compensationAmount, effectiveFrom, notes, formula, reason } = req.body || {};
+      const doc = await SiteCompensationService.update(req.params.id, {
+        compensationAmount,
+        effectiveFrom,
+        notes,
+        formula,
+        reason,
+        userId: userId(req),
+      });
+      res.json({ success: true, data: doc });
+    } catch (error) { next(error); }
+  }
+
   static async deleteCompensation(req: Request, res: Response, next: NextFunction) {
     try {
       res.json({ success: true, data: await SiteCompensationService.remove(req.params.id) });

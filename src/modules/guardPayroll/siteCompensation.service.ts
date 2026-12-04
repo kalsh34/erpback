@@ -10,10 +10,19 @@ import {
 } from '../../models/GuardSiteCompensation';
 import { GuardPayrollConfigService } from './guardPayrollConfig.service';
 import { GuardPayrollRecord } from '../../models/GuardPayrollRecord';
+import { GuardPayrollRun } from '../../models/GuardPayrollRun';
 import { Site } from '../../models/Site';
 import { ApiError } from '../../common/ApiError';
+import { PayrollRecordStatus } from '../../types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Runs still in these states can be recalculated, so a rate correction is still
+ * allowed for them. Mirrors EDITABLE_STATUSES in guardPayrollRun.service — kept
+ * local because that module imports this service.
+ */
+const EDITABLE_RUN_STATUSES = [PayrollRecordStatus.DRAFT, PayrollRecordStatus.CALCULATED, PayrollRecordStatus.RETURNED];
 
 /** Map key for one rate tier: "siteId:GUARD" / "siteId:SUPERVISOR". */
 export const compensationKey = (siteId: string, role: CompensationRole) => `${siteId}:${role}`;
@@ -73,9 +82,11 @@ export class SiteCompensationService {
   static async listForSite(siteId: string) {
     const rows = await GuardSiteCompensation.find({ siteId }).sort({ effectiveFrom: -1 });
     const formulas = await this.formulaForSites(rows);
+    const locked = await this.lockedPeriodsFor(rows);
     return rows.map((row) => {
       const doc = row.toObject();
       (doc as any).formula = formulas.get(compensationKey(row.siteId.toString(), normalizeCompensationRole(row.role)));
+      (doc as any).lockedPeriods = locked.get(String(row._id)) || [];
       return doc as IGuardSiteCompensation & { formula: ISiteFormulaOverride };
     });
   }
@@ -90,9 +101,11 @@ export class SiteCompensationService {
       .sort({ effectiveFrom: -1 })
       .limit(1000);
     const formulas = await this.formulaForSites(rows);
+    const locked = await this.lockedPeriodsFor(rows);
     return rows.map((row) => {
       const doc = row.toObject();
       (doc as any).formula = formulas.get(compensationKey(row.siteId.toString(), normalizeCompensationRole(row.role)));
+      (doc as any).lockedPeriods = locked.get(String(row._id)) || [];
       return doc as typeof row & { formula: ISiteFormulaOverride };
     });
   }
@@ -162,7 +175,9 @@ export class SiteCompensationService {
     }
 
     if (current && current.effectiveFrom.getTime() >= effectiveFrom.getTime()) {
-      throw ApiError.badRequest(`A later ${tierLabel(role)} is already current — add a new row after its effective date`);
+      throw ApiError.badRequest(
+        `A later ${tierLabel(role)} is already current from ${ymd(current.effectiveFrom)} — add a new row after its effective date, or edit that row to correct it`
+      );
     }
 
     if (current) {
@@ -188,6 +203,202 @@ export class SiteCompensationService {
       createdBy: input.userId,
       updatedBy: input.userId,
     });
+  }
+
+  /**
+   * Correct an existing compensation row IN PLACE.
+   *
+   * This is the only way to fix a wrongly saved amount, effective date, note or
+   * formula: adding another row would leave the wrong rate alive in history.
+   * siteId and role are immutable (a wrong post is a new row for the other tier),
+   * and the correction is refused only for months whose payroll already left the
+   * editable states — that money is part of a submitted cycle.
+   */
+  static async update(
+    id: string,
+    input: {
+      compensationAmount?: number;
+      effectiveFrom?: string;
+      notes?: string;
+      formula?: ISiteFormulaOverride | null;
+      reason?: string;
+      userId: string;
+    }
+  ) {
+    return payrollTransaction(async () => this.updateTransactional(id, input));
+  }
+
+  private static async updateTransactional(
+    id: string,
+    input: {
+      compensationAmount?: number;
+      effectiveFrom?: string;
+      notes?: string;
+      formula?: ISiteFormulaOverride | null;
+      reason?: string;
+      userId: string;
+    }
+  ) {
+    const row = await GuardSiteCompensation.findById(id);
+    if (!row) throw ApiError.notFound('Compensation row not found');
+    const role = normalizeCompensationRole(row.role);
+
+    // ── Only the supplied fields change; validate what is there ──
+    let amount = row.compensationAmount;
+    if (input.compensationAmount !== undefined) {
+      if (
+        typeof input.compensationAmount !== 'number' ||
+        !Number.isFinite(input.compensationAmount) ||
+        input.compensationAmount <= 0
+      ) {
+        throw ApiError.badRequest('compensationAmount must be greater than 0');
+      }
+      amount = Math.round(input.compensationAmount * 100) / 100;
+    }
+
+    let newFrom = row.effectiveFrom;
+    if (input.effectiveFrom) {
+      const parsed = new Date(input.effectiveFrom);
+      if (isNaN(parsed.getTime())) throw ApiError.badRequest('effectiveFrom is not a valid date');
+      newFrom = parsed;
+    }
+    const dateChanged = ymd(newFrom) !== ymd(row.effectiveFrom);
+
+    const notes = input.notes !== undefined ? input.notes : row.notes;
+    const normalizedIncoming = input.formula === undefined ? null : normalizeFormula(input.formula);
+    const nextFormula: ISiteFormulaOverride | null =
+      input.formula === undefined
+        ? ((row.formula as ISiteFormulaOverride | null) ?? null)
+        : normalizedIncoming && Object.keys(normalizedIncoming).length
+          ? normalizedIncoming
+          : null;
+    const formulaChanged = input.formula !== undefined && formulaKey(nextFormula) !== formulaKey(row.formula);
+
+    // ── Neighbours in this tier: a corrected date must stay between them ──
+    const tier = await GuardSiteCompensation.find({ siteId: row.siteId, role }).sort({ effectiveFrom: 1, createdAt: 1 });
+    const position = tier.findIndex((r) => String(r._id) === String(row._id));
+    const previous = position > 0 ? tier[position - 1] : null;
+    const next = position >= 0 ? tier[position + 1] ?? null : null;
+
+    if (dateChanged) {
+      if (previous && newFrom.getTime() <= previous.effectiveFrom.getTime()) {
+        throw ApiError.badRequest(
+          `The effective date must be later than ${ymd(previous.effectiveFrom)} — the previous ${tierLabel(role)} starts then`
+        );
+      }
+      if (next && newFrom.getTime() >= next.effectiveFrom.getTime()) {
+        throw ApiError.badRequest(
+          `The effective date must be earlier than ${ymd(next.effectiveFrom)} — the next ${tierLabel(role)} starts then`
+        );
+      }
+    }
+
+    const newTo = !dateChanged
+      ? (row.effectiveTo ?? null)
+      : row.isCurrent
+        ? null
+        : next
+          ? new Date(next.effectiveFrom.getTime() - DAY_MS)
+          : (row.effectiveTo ?? null);
+
+    // ── Payroll lock: months already carried by a submitted run are frozen ──
+    const months = new Set<string>([
+      ...monthKeysBetween(row.effectiveFrom, row.effectiveTo ?? new Date()),
+      ...monthKeysBetween(newFrom, newTo ?? new Date()),
+    ]);
+    const frozen = await this.lockedMonths(siteIdString(row.siteId), role, months);
+    if (frozen.length) throw ApiError.badRequest(lockedPeriodMessage(tierLabel(role), frozen));
+
+    // ── Idempotent: an untouched form (or a retry) changes nothing ──
+    if (!dateChanged && amount === row.compensationAmount && notes === row.notes && !formulaChanged) return row;
+
+    row.changeHistory.push({
+      previousAmount: row.compensationAmount,
+      newAmount: amount,
+      previousFormula: (row.formula as any) || null,
+      newFormula: (nextFormula as any) || null,
+      previousEffectiveFrom: row.effectiveFrom,
+      newEffectiveFrom: newFrom,
+      reason: input.reason || input.notes,
+      changedBy: input.userId as any,
+      changedAt: new Date(),
+    });
+    row.compensationAmount = amount;
+    row.effectiveFrom = newFrom;
+    row.effectiveTo = newTo;
+    if (input.formula !== undefined) row.formula = nextFormula as any;
+    row.notes = notes;
+    row.updatedBy = input.userId as any;
+    await row.save();
+
+    if (dateChanged && previous) {
+      previous.effectiveTo = new Date(newFrom.getTime() - DAY_MS);
+      previous.updatedBy = input.userId as any;
+      await previous.save();
+    }
+    await Site.updateOne({ _id: row.siteId }, { $inc: { __v: 1 } });
+    return row;
+  }
+
+  /** Map<rowId, YYYY-MM[]> of months whose payroll for that row's site + tier can no longer be recalculated. */
+  static async lockedPeriodsFor(rows: IGuardSiteCompensation[]): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    if (!rows.length) return out;
+    const lockedRunKeys = await this.lockedRunPeriodKeys();
+    if (!lockedRunKeys.size) return out;
+    const siteIds = [...new Set(rows.map((r) => siteIdString(r.siteId)))];
+    const used = await this.periodsUsedByPayroll(siteIds, [...lockedRunKeys]);
+    if (!used.size) return out;
+    for (const row of rows) {
+      const role = normalizeCompensationRole(row.role);
+      const siteId = siteIdString(row.siteId);
+      const keys = monthKeysBetween(row.effectiveFrom, row.effectiveTo ?? new Date())
+        .filter((k) => used.has(`${siteId}:${role}:${k}`));
+      if (keys.length) out.set(String(row._id), keys);
+    }
+    return out;
+  }
+
+  /** Months in `months` where a payroll record for this site + tier sits in a non-editable run. */
+  private static async lockedMonths(siteId: string, role: CompensationRole, months: Set<string>): Promise<string[]> {
+    if (!months.size) return [];
+    const lockedRunKeys = await this.lockedRunPeriodKeys();
+    const keys = [...months].filter((k) => lockedRunKeys.has(k));
+    if (!keys.length) return [];
+    const used = await this.periodsUsedByPayroll([siteId], keys);
+    return keys.filter((k) => used.has(`${siteId}:${role}:${k}`)).sort();
+  }
+
+  /** `siteId:role:periodKey` pairs proven by a payroll record inside the given payroll months. */
+  private static async periodsUsedByPayroll(siteIds: string[], periodKeys: string[]): Promise<Set<string>> {
+    const used = new Set<string>();
+    if (!siteIds.length || !periodKeys.length) return used;
+    const records = await GuardPayrollRecord.find({
+      periodKey: { $in: periodKeys },
+      $or: [{ 'primarySite.siteId': { $in: siteIds } }, { 'additionalSites.siteId': { $in: siteIds } }],
+    })
+      .select('periodKey primarySite.siteId primarySite.role additionalSites.siteId additionalSites.role')
+      .lean();
+    for (const rec of records as any[]) {
+      const pairs = [
+        { siteId: rec.primarySite?.siteId, role: rec.primarySite?.role },
+        ...(rec.additionalSites || []).map((s: any) => ({ siteId: s.siteId, role: s.role })),
+      ];
+      for (const pair of pairs) {
+        const sid = pair.siteId?._id ? String(pair.siteId._id) : pair.siteId ? String(pair.siteId) : '';
+        if (!sid) continue;
+        used.add(`${sid}:${normalizeCompensationRole(pair.role)}:${rec.periodKey}`);
+      }
+    }
+    return used;
+  }
+
+  /** Period keys of payroll runs that can no longer be recalculated. */
+  private static async lockedRunPeriodKeys(): Promise<Set<string>> {
+    const runs = await GuardPayrollRun.find({ status: { $nin: EDITABLE_RUN_STATUSES } })
+      .select('periodKey')
+      .lean();
+    return new Set((runs as any[]).map((r) => r.periodKey));
   }
 
   /**
@@ -300,6 +511,66 @@ function normalizeFormula(f?: ISiteFormulaOverride | null): ISiteFormulaOverride
 
 function ymKey(d: Date): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Months (YYYY-MM) a row covers, capped at the current month — no payroll exists
+ * in the future, and an open-ended row would otherwise span indefinitely.
+ */
+function monthKeysBetween(start: Date, end: Date): string[] {
+  const today = new Date();
+  const cap = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+  const first = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1));
+  let last = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
+  if (last.getTime() > cap.getTime()) last = cap;
+  if (last.getTime() < first.getTime()) return [];
+  const keys: string[] = [];
+  for (
+    let cursor = first;
+    cursor.getTime() <= last.getTime() && keys.length < 600;
+    cursor = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 1))
+  ) {
+    keys.push(ymKey(cursor));
+  }
+  return keys;
+}
+
+/** Comparable form of a per-row formula (absent values are absent, not defaulted). */
+function formulaKey(f?: ISiteFormulaOverride | null): string {
+  return JSON.stringify({
+    transportPercent: f?.transportPercent ?? null,
+    standardMonthlyHours: f?.standardMonthlyHours ?? null,
+    sundayStructuralHours: f?.sundayStructuralHours ?? null,
+    basicHourlyDivisor: f?.basicHourlyDivisor ?? null,
+  });
+}
+
+/** Id of a site reference, whether it is a raw ObjectId or a populated site doc. */
+function siteIdString(siteId: any): string {
+  if (!siteId) return '';
+  if (siteId._id) return String(siteId._id);
+  return String(siteId);
+}
+
+function monthName(periodKey: string): string {
+  const [year, month] = periodKey.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function nextMonthStart(periodKey: string): string {
+  const [year, month] = periodKey.split('-').map(Number);
+  return month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, '0')}-01`;
+}
+
+/** Explains exactly which payroll freezes the rate and what the user can do instead. */
+function lockedPeriodMessage(label: string, months: string[]): string {
+  const names = months.map(monthName).join(', ');
+  const lastMonth = months[months.length - 1];
+  return `${names} payroll was already submitted with this ${label}, so it cannot be edited. Record a new rate from ${nextMonthStart(lastMonth)} instead.`;
 }
 
 export { DAY_MS };

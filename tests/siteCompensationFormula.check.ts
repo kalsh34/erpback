@@ -3,7 +3,10 @@ import mongoose from 'mongoose';
 import { SiteCompensationService } from '../src/modules/guardPayroll/siteCompensation.service';
 import { GuardPayrollConfigService } from '../src/modules/guardPayroll/guardPayrollConfig.service';
 import { GuardSiteCompensation } from '../src/models/GuardSiteCompensation';
+import { GuardPayrollRun } from '../src/models/GuardPayrollRun';
+import { GuardPayrollRecord } from '../src/models/GuardPayrollRecord';
 import { Site } from '../src/models/Site';
+import { PayrollRecordStatus } from '../src/types';
 import { computePrimarySite } from '../src/modules/guardPayroll/guardPayrollEngine';
 import { SiteStatus, SiteType } from '../src/types';
 
@@ -12,6 +15,8 @@ import { SiteStatus, SiteType } from '../src/types';
  *   1. per-site formula overrides (rate source GuardSiteCompensation.formula)
  *   2. same-day compensation change amends the current row instead of erroring
  *   3. idempotent repeated saves do not create duplicate history/rows
+ *   4. a wrongly saved rate can be corrected IN PLACE (amount + effective date)
+ *      until payroll for its month leaves the editable states
  * Runs on a throwaway guard_comp_check_* database; no replica set required
  * because the transactional wrapper is bypassed via createTransactional
  * (the transaction guard is verified separately by the type system + server).
@@ -34,7 +39,12 @@ async function main() {
   if (!mongoose.connection.db!.databaseName.startsWith('guard_comp_check_')) {
     throw new Error('Refusing non-isolated database');
   }
-  await Promise.all([GuardSiteCompensation.init(), Site.init()]);
+  await Promise.all([
+    GuardSiteCompensation.init(),
+    Site.init(),
+    GuardPayrollRun.init(),
+    GuardPayrollRecord.init(),
+  ]);
   await GuardPayrollConfigService.get(); // creates the global singleton with defaults
 
   const stamp = Date.now();
@@ -44,6 +54,7 @@ async function main() {
   const siteBId = (siteB._id as any).toString();
   const userId = new mongoose.Types.ObjectId();
   const today = new Date().toISOString().slice(0, 10);
+  const ymdOf = (d?: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
   // 1. Baseline create — no per-site formula.
   const rowA = await createTx({ siteId: siteAId, compensationAmount: 9000, effectiveFrom: today, userId });
@@ -85,11 +96,14 @@ async function main() {
   const defaultCalc = computePrimarySite({ siteId: siteBId, compensationAmount: 12000, hours: { normalHours: 10, holidayHours: 0, sundayHours: 0 } }, GLOBAL);
   check('engine default divisor unchanged (12000/240)', defaultCalc.otRate === 50);
 
-  // 7. Normal future-dated flow still retires the old row.
-  await createTx({ siteId: siteAId, compensationAmount: 9500, effectiveFrom: '2026-11-01', userId });
+  // 7. Normal future-dated flow still retires the old row. The dates are
+  // derived from today so the check cannot go stale as time passes.
+  const futureFrom = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const dayBeforeFuture = new Date(Date.now() + 29 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  await createTx({ siteId: siteAId, compensationAmount: 9500, effectiveFrom: futureFrom, userId });
   const finalRows = await GuardSiteCompensation.find({ siteId: siteAId }).sort({ effectiveFrom: 1 });
   check('future-dated change still creates a new current row', finalRows.length === 2 && finalRows[1].isCurrent && finalRows[1].compensationAmount === 9500);
-  check('previous row is closed the day before', finalRows[0].effectiveTo?.toISOString().slice(0, 10) === '2026-10-31' && !finalRows[0].isCurrent);
+  check('previous row is closed the day before', ymdOf(finalRows[0].effectiveTo) === dayBeforeFuture && !finalRows[0].isCurrent);
 
   // 8. The DB index blocks a second current rate for the same site outright.
   const blockedRow = await GuardSiteCompensation.create({ siteId: siteBId, compensationAmount: 9999, effectiveFrom: new Date(Date.now() - 90 * 24 * 3600 * 1000), isCurrent: false });
@@ -105,7 +119,15 @@ async function main() {
 
   // 9. Legacy databases (no index yet) could hold stray duplicate currents;
   // create() must self-heal them. Simulate by dropping the index temporarily.
-  await mongoose.connection.db!.collection('guardsitecompensations').dropIndex('siteId_1');
+  // Drop the unique one-current-per-tier index (whatever its generated name is)
+  // to reproduce a legacy database that could hold two current rows.
+  const compensationIndexes = await mongoose.connection.db!.collection('guardsitecompensations').indexes();
+  for (const idx of compensationIndexes) {
+    const key = idx.key as Record<string, number>;
+    if (idx.unique && key.siteId === 1 && key.role === 1 && !('isCurrent' in key)) {
+      await mongoose.connection.db!.collection('guardsitecompensations').dropIndex(idx.name as string);
+    }
+  }
   await GuardSiteCompensation.updateOne({ _id: blockedRow._id }, { $set: { isCurrent: true } });
   const strays = await GuardSiteCompensation.find({ siteId: siteBId, isCurrent: true });
   check('stray duplicate current injected (legacy simulation)', strays.length === 2);
@@ -124,6 +146,83 @@ async function main() {
     reblocked = true;
   }
   check('unique index is rebuilt after self-heal', reblocked);
+
+  // ── 10. In-place correction of a wrongly saved rate (the reported blocker) ──
+  const updateTx = (SiteCompensationService as any).updateTransactional.bind(SiteCompensationService);
+
+  const siteC = await Site.create({ siteName: `Correction Site C ${stamp}`, siteCode: `CSC${stamp}`, location: 'Addis Ababa', siteType: SiteType.COMMERCIAL, status: SiteStatus.ACTIVE, radiusMeters: 100, agreedManpower: 1, actualManpower: 1 });
+  const siteCId = (siteC._id as any).toString();
+  const started = await createTx({ siteId: siteCId, compensationAmount: 7000, effectiveFrom: '2026-09-01', userId });
+
+  const corrected = await updateTx(String(started._id), { compensationAmount: 7500, userId, reason: 'wrong amount' });
+  check('update corrects the amount in place', String(corrected._id) === String(started._id) && corrected.compensationAmount === 7500);
+  check('update keeps ONE audit entry describing the correction', corrected.changeHistory.length === 1
+    && corrected.changeHistory[0].previousAmount === 7000
+    && corrected.changeHistory[0].newAmount === 7500
+    && ymdOf(corrected.changeHistory[0].previousEffectiveFrom) === '2026-09-01'
+    && ymdOf(corrected.changeHistory[0].newEffectiveFrom) === '2026-09-01');
+  const rowsAfterCorrection = await GuardSiteCompensation.find({ siteId: siteCId });
+  check('update does not stack a second row', rowsAfterCorrection.length === 1);
+
+  const untouched = await updateTx(String(started._id), { compensationAmount: 7500, effectiveFrom: '2026-09-01', userId });
+  check('an unchanged correction is idempotent', untouched.changeHistory.length === 1);
+
+  const laterRow = await createTx({ siteId: siteCId, compensationAmount: 8000, effectiveFrom: '2026-11-01', userId });
+  const moved = await updateTx(String(laterRow._id), { effectiveFrom: '2026-10-15', userId });
+  const afterMove = await GuardSiteCompensation.find({ siteId: siteCId }).sort({ effectiveFrom: 1 });
+  check('back-dated correction moves the row and keeps it current', ymdOf(moved.effectiveFrom) === '2026-10-15' && moved.isCurrent && moved.effectiveTo === null);
+  check('previous row is relinked to end the day before', afterMove.length === 2 && ymdOf(afterMove[0].effectiveTo) === '2026-10-14');
+  check('history records the corrected effective date', moved.changeHistory.length === 1 && ymdOf(moved.changeHistory[0].newEffectiveFrom) === '2026-10-15');
+
+  let outOfOrder = '';
+  try { await updateTx(String(laterRow._id), { effectiveFrom: '2026-09-01', userId }); } catch (e: any) { outOfOrder = e?.message || ''; }
+  check('a date before the previous row is rejected', /must be later than 2026-09-01/.test(outOfOrder), outOfOrder);
+
+  // ── 11. A rate carried by a submitted payroll month is frozen ──
+  const nowD = new Date();
+  const thisMonthKey = `${nowD.getUTCFullYear()}-${String(nowD.getUTCMonth() + 1).padStart(2, '0')}`;
+  const nextMonthKey = nowD.getUTCMonth() === 11
+    ? `${nowD.getUTCFullYear() + 1}-01`
+    : `${nowD.getUTCFullYear()}-${String(nowD.getUTCMonth() + 2).padStart(2, '0')}`;
+
+  const siteD = await Site.create({ siteName: `Correction Site D ${stamp}`, siteCode: `CSD${stamp}`, location: 'Addis Ababa', siteType: SiteType.COMMERCIAL, status: SiteStatus.ACTIVE, radiusMeters: 100, agreedManpower: 1, actualManpower: 1 });
+  const siteDId = (siteD._id as any).toString();
+  const guarded = await createTx({ siteId: siteDId, compensationAmount: 6000, effectiveFrom: `${thisMonthKey}-01`, userId });
+  const submittedRun = await GuardPayrollRun.create({ periodKey: thisMonthKey, status: PayrollRecordStatus.SUBMITTED });
+  await GuardPayrollRecord.create({
+    runId: submittedRun._id,
+    periodKey: thisMonthKey,
+    employeeId: new mongoose.Types.ObjectId(),
+    snapshot: { employeeCode: `CHK${stamp}`, fullName: 'Check Guard', pensionEnrolled: false },
+    primarySite: {
+      siteId: siteDId,
+      siteName: `Correction Site D ${stamp}`,
+      role: 'GUARD',
+      compensationAmount: 6000,
+      transportPercent: 20,
+      standardMonthlyHours: 240,
+      sundayStructuralHours: 32,
+      basicHourlyDivisor: 208,
+      otRate: 25,
+      sundayStructuralAllocation: 800,
+      remaining: 5200,
+      transportFull: 1040,
+      basicSalary: 4160,
+      basicHourlyRate: 20,
+    },
+    additionalSites: [],
+  });
+
+  let lockMessage = '';
+  try { await updateTx(String(guarded._id), { compensationAmount: 6500, userId }); } catch (e: any) { lockMessage = e?.message || ''; }
+  check('a submitted payroll month freezes the rate', /cannot be edited/.test(lockMessage) && lockMessage.includes(`${nextMonthKey}-01`), lockMessage);
+
+  const listedD = await SiteCompensationService.listAll({ siteId: siteDId });
+  check('listAll exposes the frozen month', Array.isArray(listedD) && ((listedD[0] as any).lockedPeriods || []).includes(thisMonthKey));
+
+  await GuardPayrollRun.updateOne({ _id: submittedRun._id }, { status: PayrollRecordStatus.CALCULATED });
+  const allowed = await updateTx(String(guarded._id), { compensationAmount: 6500, userId });
+  check('an editable run does not freeze the rate', allowed.compensationAmount === 6500);
 
   await mongoose.connection.dropDatabase();
   await mongoose.disconnect();

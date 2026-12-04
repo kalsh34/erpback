@@ -32,6 +32,7 @@ router.put('/config', authorize(RATES), GuardPayrollController.updateConfig);
 // Effective-dated site compensation — the payroll rate source of truth.
 router.get('/compensations', authorize(READ), GuardPayrollController.listCompensations);
 router.post('/compensations', authorize(RATES), GuardPayrollController.createCompensation);
+router.patch('/compensations/:id', authorize(RATES), GuardPayrollController.updateCompensation);
 router.delete('/compensations/:id', authorize(RATES), GuardPayrollController.deleteCompensation);
 
 // Runs: calculate, lifecycle, history.

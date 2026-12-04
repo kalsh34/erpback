@@ -5,9 +5,12 @@ import mongoose, { Schema, Document } from 'mongoose';
  *
  * The site officer enters ONE total per guard + site + month and classifies
  * it into three buckets:
- *   • normalHours  — regular working hours (paid at base rate)
- *   • holidayHours — public-holiday hours   (multiplied by OT rate in payroll)
- *   • sundayHours  — Sunday hours           (multiplied by OT rate in payroll)
+ *   • normalHours  — regular working hours (paid at the basic hourly rate)
+ *   • sundayHours  — OT hours (Sunday / rest-day work, paid at the OT rate)
+ *   • holidayHours — public-holiday hours (recorded only, NOT paid — 2026-12)
+ *
+ * Workers who are not primary at a site only enter OT hours there; their normal
+ * and holiday hours belong to their primary site's sheet.
  *
  * This is the monthly counterpart of GuardAttendanceRecord (daily hours).
  * Payroll consumes whichever input the site officer used for the month:

@@ -10,17 +10,18 @@
  *   Site B (ADDITIONAL) compensation 9,000 → OT 37.50
  *   Site C (ADDITIONAL) compensation 6,000 → OT 25.00
  *
- *   Site A: 200 normal h × 40 + 8 holiday h × 50 + 24 Sunday h × 50 + transport
- *         = 8,000 + 400 + 1,200 + 2,080 = 11,680
+ *   Site A: 200 normal h × 40 + 24 OT h × 50 + transport
+ *         = 8,000 + 1,200 + 2,080 = 11,280
+ *         (8 holiday h are recorded but NOT paid — policy 2026-12)
  *   Site B: 20 h × 37.50 = 750      Site C: 12 h × 25.00 = 300
- *   GROSS = 12,730
- *   Pension 7%/11% on primary normal 8,000 + Sunday 1,200 = 9,200 → employee 644,
- *   employer 1,012 (holiday OT 400 + additional 1,050 + transport excluded)
- *   Taxable = 8,000 + 400 + 1,200 + 750 + 300 = 10,650 (all pay, transport
+ *   GROSS = 12,330
+ *   Pension 7%/11% on primary normal 8,000 + OT 1,200 = 9,200 → employee 644,
+ *   employer 1,012 (holiday hours + additional 1,050 + transport excluded)
+ *   Taxable = 8,000 + 1,200 + 750 + 300 = 10,250 (all paid work, transport
  *   excluded; employee pension NOT subtracted — same as the staff calculation)
- *   Staff tax schedule on 10,650 = 300 + 600 + 750 + 650×30% = 1,845.00
+ *   Staff tax schedule on 10,250 = 300 + 600 + 750 + 250×30% = 1,725.00
  *   Deductions: loan installment 500 + penalty 200 = 700
- *   NET = 12,730 − 644 − 1,845 − 700 = 9,541.00
+ *   NET = 12,330 − 644 − 1,725 − 700 = 9,261.00
  */
 import { computeGuardPayroll, PayrollConfigNumbers } from '../src/modules/guardPayroll/guardPayrollEngine';
 
@@ -78,9 +79,9 @@ check('Transport (10400×20%)', primary.transportFull, 2080);
 check('Basic salary (10400−2080)', primary.basicSalary, 8320);
 check('Basic hourly rate (8320/208 — NOT 240)', primary.basicHourlyRate, 40);
 check('Normal pay (200×40)', primary.normalPay, 8000);
-check('Holiday pay (8×50)', primary.holidayPay, 400);
-check('Sunday pay (24×50)', primary.sundayPay, 1200);
-check('Site A earnings (incl. transport)', primary.siteEarnings, 11680);
+check('Holiday pay is zero — hours recorded, not paid (8h)', primary.holidayPay, 0);
+check('OT pay (24×50)', primary.sundayPay, 1200);
+check('Site A earnings (normal + OT + transport, no holiday pay)', primary.siteEarnings, 11280);
 
 // ─────────────────────────────────────────────────────────────────────
 section('Multi-site guard X (primary A + additional B & C)');
@@ -103,14 +104,14 @@ check('Site B OT uses Site B compensation (9000/240)', guardX.additionalSites[0]
 check('Site C OT uses Site C compensation (6000/240)', guardX.additionalSites[1].otRate, 25);
 check('Site B earnings (20×37.50)', guardX.additionalSites[0].siteEarnings, 750);
 check('Site C earnings (12×25.00)', guardX.additionalSites[1].siteEarnings, 300);
-check('Gross (11680+750+300)', guardX.grossEarnings, 12730);
+check('Gross (11280+750+300)', guardX.grossEarnings, 12330);
 check('Pension base = primary normal + actual Sunday pay (8000+1200)', guardX.pensionBase, 9200);
 check('Employee pension (7% of 9200)', guardX.employeePension, 644);
 check('Employer pension (11% of 9200)', guardX.employerPension, 1012);
-check('Taxable (8000+400+1200+750+300, transport excluded, no pension relief)', guardX.taxableEarnings, 10650);
-check('Income tax (STAFF schedule on 10650)', guardX.incomeTax, 1845);
+check('Taxable (8000+1200+750+300, transport + holiday excluded, no pension relief)', guardX.taxableEarnings, 10250);
+check('Income tax (STAFF schedule on 10250)', guardX.incomeTax, 1725);
 check('Total deductions (500+200)', guardX.totalDeductions, 700);
-check('NET PAY', guardX.netPay, 9541);
+check('NET PAY', guardX.netPay, 9261);
 
 // ─────────────────────────────────────────────────────────────────────
 section('Attendance-driven: zero hours earn zero (no auto full-month pay)');
@@ -162,7 +163,7 @@ const noPension = computeGuardPayroll({
 });
 check('Pension base = 0', noPension.pensionBase, 0);
 check('Employee pension = 0', noPension.employeePension, 0);
-check('Taxable (8000+400+1200, full base kept)', noPension.taxableEarnings, 9600);
+check('Taxable (8000+1200, full paid base kept, holiday excluded)', noPension.taxableEarnings, 9200);
 
 // Sunday attendance is pensionable even without any normal hours. The fixed
 // 32-hour structural allocation must not replace the Sunday hours actually worked.
@@ -190,7 +191,7 @@ const secondaryOnly = pensionCase({ normalHours: 0, sundayHours: 0, holidayHours
   additionalSites: [{ siteId: 'siteB', compensationAmount: 9000,
     hours: { normalHours: 0, sundayHours: 8, holidayHours: 8 } }],
 });
-check('Additional Sunday/holiday earnings are still paid', secondaryOnly.grossEarnings, 600);
+check('Additional OT earnings are paid; holiday hours there are not', secondaryOnly.grossEarnings, 300);
 check('Additional Sunday/holiday earnings are not pensionable', secondaryOnly.pensionBase, 0);
 const missingRule = pensionCase({ normalHours: 10, sundayHours: 8, holidayHours: 0 }, { pension: null });
 check('Missing pension rule keeps zero base', missingRule.pensionBase, 0);
