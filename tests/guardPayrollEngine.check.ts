@@ -23,7 +23,7 @@
  *   Deductions: loan installment 500 + penalty 200 = 700
  *   NET = 12,330 − 644 − 1,725 − 700 = 9,261.00
  */
-import { computeGuardPayroll, PayrollConfigNumbers } from '../src/modules/guardPayroll/guardPayrollEngine';
+import { computeGuardPayroll, computePrimarySite, PayrollConfigNumbers } from '../src/modules/guardPayroll/guardPayrollEngine';
 
 const CONFIG: PayrollConfigNumbers = {
   transportPercent: 20,
@@ -64,7 +64,7 @@ function section(title: string) {
 // ─────────────────────────────────────────────────────────────────────
 section('Primary site decomposition (compensation 12,000)');
 const primary = computeGuardPayroll({
-  primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 200, holidayHours: 8, sundayHours: 24 } },
+  primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 200, holidayHours: 8, sundayHours: 24, otHours: 0 } },
   additionalSites: [],
   config: CONFIG,
   pensionEnrolled: false,
@@ -83,13 +83,25 @@ check('Holiday pay is zero — hours recorded, not paid (8h)', primary.holidayPa
 check('OT pay (24×50)', primary.sundayPay, 1200);
 check('Site A earnings (normal + OT + transport, no holiday pay)', primary.siteEarnings, 11280);
 
+// Four separate hour buckets: normal, Sunday, OT and holiday are never merged.
+const fourBuckets = computePrimarySite(
+  { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 10, sundayHours: 5, otHours: 5, holidayHours: 20 } },
+  CONFIG
+);
+check('4 buckets — normal pay (10×40)', fourBuckets.normalPay, 400);
+check('4 buckets — Sunday pay (5×50)', fourBuckets.sundayPay, 250);
+check('4 buckets — OT pay (5×50)', fourBuckets.otPay, 250);
+check('4 buckets — holiday pay stays zero (20h recorded)', fourBuckets.holidayPay, 0);
+check('4 buckets — earnings = normal + Sunday + OT + transport (holiday excluded)', fourBuckets.siteEarnings, 2980);
+check('4 buckets — Sunday and OT hours stay separate on the snapshot', fourBuckets.sundayHours !== fourBuckets.otHours, false);
+
 // ─────────────────────────────────────────────────────────────────────
 section('Multi-site guard X (primary A + additional B & C)');
 const guardX = computeGuardPayroll({
-  primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 200, holidayHours: 8, sundayHours: 24 } },
+  primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 200, holidayHours: 8, sundayHours: 24, otHours: 0 } },
   additionalSites: [
-    { siteId: 'siteB', compensationAmount: 9000, hours: { normalHours: 20, holidayHours: 0, sundayHours: 0 } },
-    { siteId: 'siteC', compensationAmount: 6000, hours: { normalHours: 12, holidayHours: 0, sundayHours: 0 } },
+    { siteId: 'siteB', compensationAmount: 9000, hours: { normalHours: 20, holidayHours: 0, sundayHours: 0, otHours: 0 } },
+    { siteId: 'siteC', compensationAmount: 6000, hours: { normalHours: 12, holidayHours: 0, sundayHours: 0, otHours: 0 } },
   ],
   config: CONFIG,
   pensionEnrolled: true,
@@ -116,8 +128,8 @@ check('NET PAY', guardX.netPay, 9261);
 // ─────────────────────────────────────────────────────────────────────
 section('Attendance-driven: zero hours earn zero (no auto full-month pay)');
 const idle = computeGuardPayroll({
-  primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 0, holidayHours: 0, sundayHours: 0 } },
-  additionalSites: [{ siteId: 'siteB', compensationAmount: 9000, hours: { normalHours: 0, holidayHours: 0, sundayHours: 0 } }],
+  primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 0, holidayHours: 0, sundayHours: 0, otHours: 0 } },
+  additionalSites: [{ siteId: 'siteB', compensationAmount: 9000, hours: { normalHours: 0, holidayHours: 0, sundayHours: 0, otHours: 0 } }],
   config: CONFIG,
   pensionEnrolled: true,
   pension: { employeePercent: 7, employerPercent: 11 },
@@ -132,7 +144,7 @@ check('Net = 0', idle.netPay, 0);
 // ─────────────────────────────────────────────────────────────────────
 section('Mid-month join: fewer hours → proportionally less, same formula');
 const joinedLate = computeGuardPayroll({
-  primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 60, holidayHours: 0, sundayHours: 8 } },
+  primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 60, holidayHours: 0, sundayHours: 8, otHours: 0 } },
   additionalSites: [],
   config: CONFIG,
   pensionEnrolled: true,
@@ -153,7 +165,7 @@ check('Net (4880 − 196 − 120)', joinedLate.netPay, 4564);
 // ─────────────────────────────────────────────────────────────────────
 section('Not pension-enrolled: no pension, taxable keeps full salary base');
 const noPension = computeGuardPayroll({
-  primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 200, holidayHours: 8, sundayHours: 24 } },
+  primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 200, holidayHours: 8, sundayHours: 24, otHours: 0 } },
   additionalSites: [],
   config: CONFIG,
   pensionEnrolled: false,
@@ -168,7 +180,7 @@ check('Taxable (8000+1200, full paid base kept, holiday excluded)', noPension.ta
 // Sunday attendance is pensionable even without any normal hours. The fixed
 // 32-hour structural allocation must not replace the Sunday hours actually worked.
 section('Pension edge cases: Sunday-only, exclusions, caps and rounding');
-function pensionCase(hours: { normalHours: number; sundayHours: number; holidayHours: number },
+function pensionCase(hours: { normalHours: number; sundayHours: number; otHours: number; holidayHours: number },
   overrides: Partial<Parameters<typeof computeGuardPayroll>[0]> = {}) {
   return computeGuardPayroll({
     primary: { siteId: 'siteA', compensationAmount: 12000, hours },
@@ -177,41 +189,41 @@ function pensionCase(hours: { normalHours: number; sundayHours: number; holidayH
     taxBrackets: STAFF_TAX_BRACKETS, deductions: [], ...overrides,
   });
 }
-const sundayOnly = pensionCase({ normalHours: 0, sundayHours: 8, holidayHours: 0 });
+const sundayOnly = pensionCase({ normalHours: 0, sundayHours: 8, otHours: 0, holidayHours: 0 });
 check('Sunday-only base = actual 8×50 (not structural 32×50)', sundayOnly.pensionBase, 400);
 check('Sunday-only employee contribution', sundayOnly.employeePension, 28);
 check('Sunday-only employer contribution', sundayOnly.employerPension, 44);
-const normalOnly = pensionCase({ normalHours: 10, sundayHours: 0, holidayHours: 0 });
+const normalOnly = pensionCase({ normalHours: 10, sundayHours: 0, otHours: 0, holidayHours: 0 });
 check('Normal-only base remains unchanged', normalOnly.pensionBase, 400);
-const holidayOnly = pensionCase({ normalHours: 0, sundayHours: 0, holidayHours: 8 });
+const holidayOnly = pensionCase({ normalHours: 0, sundayHours: 0, otHours: 0, holidayHours: 8 });
 check('Holiday-only base remains zero', holidayOnly.pensionBase, 0);
 check('Holiday-only employee contribution', holidayOnly.employeePension, 0);
 check('Holiday-only employer contribution', holidayOnly.employerPension, 0);
-const secondaryOnly = pensionCase({ normalHours: 0, sundayHours: 0, holidayHours: 0 }, {
+const secondaryOnly = pensionCase({ normalHours: 0, sundayHours: 0, otHours: 0, holidayHours: 0 }, {
   additionalSites: [{ siteId: 'siteB', compensationAmount: 9000,
-    hours: { normalHours: 0, sundayHours: 8, holidayHours: 8 } }],
+    hours: { normalHours: 0, sundayHours: 8, otHours: 0, holidayHours: 8 } }],
 });
 check('Additional OT earnings are paid; holiday hours there are not', secondaryOnly.grossEarnings, 300);
 check('Additional Sunday/holiday earnings are not pensionable', secondaryOnly.pensionBase, 0);
-const missingRule = pensionCase({ normalHours: 10, sundayHours: 8, holidayHours: 0 }, { pension: null });
+const missingRule = pensionCase({ normalHours: 10, sundayHours: 8, otHours: 0, holidayHours: 0 }, { pension: null });
 check('Missing pension rule keeps zero base', missingRule.pensionBase, 0);
 check('Opt-out employer contribution remains zero', noPension.employerPension, 0);
-const capped = pensionCase({ normalHours: 200, sundayHours: 24, holidayHours: 8 }, {
+const capped = pensionCase({ normalHours: 200, sundayHours: 24, otHours: 0, holidayHours: 8 }, {
   pension: { employeePercent: 7, employerPercent: 11, maxPensionableSalary: 9000 },
 });
 check('Maximum applies to combined normal + Sunday pay', capped.pensionBase, 9000);
 check('Capped employee contribution', capped.employeePension, 630);
 check('Capped employer contribution', capped.employerPension, 990);
-const minimum = pensionCase({ normalHours: 0, sundayHours: 8, holidayHours: 0 }, {
+const minimum = pensionCase({ normalHours: 0, sundayHours: 8, otHours: 0, holidayHours: 0 }, {
   pension: { employeePercent: 7, employerPercent: 11, minPensionableSalary: 1000 },
 });
 check('Minimum applies to Sunday-only earnings', minimum.pensionBase, 1000);
 check('Minimum employee contribution', minimum.employeePension, 70);
-const idleWithMinimum = pensionCase({ normalHours: 0, sundayHours: 0, holidayHours: 0 }, {
+const idleWithMinimum = pensionCase({ normalHours: 0, sundayHours: 0, otHours: 0, holidayHours: 0 }, {
   pension: { employeePercent: 7, employerPercent: 11, minPensionableSalary: 1000 },
 });
 check('Minimum never creates pension with zero pensionable attendance', idleWithMinimum.pensionBase, 0);
-const fractional = pensionCase({ normalHours: 3.333, sundayHours: 1.111, holidayHours: 0 });
+const fractional = pensionCase({ normalHours: 3.333, sundayHours: 1.111, otHours: 0, holidayHours: 0 });
 check('Base sums rounded pay components', fractional.pensionBase, 188.87);
 check('Employee pension rounds to cents', fractional.employeePension, 13.22);
 check('Employer pension rounds to cents', fractional.employerPension, 20.78);
@@ -223,7 +235,7 @@ check('Employer pension rounds to cents', fractional.employerPension, 20.78);
 section('Role tiers: equal hours, different agreed site compensation');
 function tierCase(compensationAmount: number, formula?: Partial<PayrollConfigNumbers>) {
   return computeGuardPayroll({
-    primary: { siteId: 'siteA', compensationAmount, formula, hours: { normalHours: 300, holidayHours: 0, sundayHours: 60 } },
+    primary: { siteId: 'siteA', compensationAmount, formula, hours: { normalHours: 300, holidayHours: 0, sundayHours: 60, otHours: 0 } },
     additionalSites: [],
     config: CONFIG,
     pensionEnrolled: true,

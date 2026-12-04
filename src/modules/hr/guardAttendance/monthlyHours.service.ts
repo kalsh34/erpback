@@ -11,6 +11,7 @@ import { GuardPayrollLockService } from '../../guardPayroll/guardPayrollLock.ser
 import { startOfDay, round2 } from './monthlyHours.helpers';
 
 export interface MonthlyHoursBucket {
+  otHours: number;
   normalHours: number;
   holidayHours: number;
   sundayHours: number;
@@ -44,7 +45,7 @@ const ymKey = (year: number, month: number) => {
  */
 export class GuardMonthlyHoursService {
   private static assertBucket(bucket: MonthlyHoursBucket) {
-    for (const key of ['normalHours', 'holidayHours', 'sundayHours'] as const) {
+    for (const key of ['normalHours', 'holidayHours', 'sundayHours', 'otHours'] as const) {
       const v = bucket[key];
       if (typeof v !== 'number' || !Number.isFinite(v)) {
         throw ApiError.badRequest(`${key} must be a number`);
@@ -53,11 +54,11 @@ export class GuardMonthlyHoursService {
       if (round2(v) !== v) throw ApiError.badRequest(`${key} supports at most 2 decimal places`);
       if (v > MAX_MONTHLY_HOURS) throw ApiError.badRequest(`${key} cannot exceed ${MAX_MONTHLY_HOURS}h per month`);
     }
-    if (bucket.normalHours + bucket.holidayHours + bucket.sundayHours > MAX_MONTHLY_HOURS) {
+    if (bucket.normalHours + bucket.holidayHours + bucket.sundayHours + bucket.otHours > MAX_MONTHLY_HOURS) {
       throw ApiError.badRequest(`Combined monthly hours cannot exceed ${MAX_MONTHLY_HOURS}h`);
     }
-    if (bucket.normalHours + bucket.holidayHours + bucket.sundayHours <= 0) {
-      throw ApiError.badRequest('Enter hours in at least one section (normal, OT or holiday)');
+    if (bucket.normalHours + bucket.holidayHours + bucket.sundayHours + bucket.otHours <= 0) {
+      throw ApiError.badRequest('Enter hours in at least one section (normal, Sunday, OT or holiday)');
     }
   }
 
@@ -114,13 +115,14 @@ export class GuardMonthlyHoursService {
           normalHours: round2(entry.normalHours),
           holidayHours: round2(entry.holidayHours),
           sundayHours: round2(entry.sundayHours),
+          otHours: round2(entry.otHours),
         };
 
         // A guard who is not primary at this site only works extra OT here; their
         // normal and holiday hours are entered on their primary site's sheet.
         if (!assignment.isPrimary && (next.normalHours > 0 || next.holidayHours > 0)) {
           throw ApiError.badRequest(
-            'This guard is not primary at this site — enter OT hours only. Normal and holiday hours belong to the sheet of their primary site.'
+            'This guard is not primary at this site — enter Sunday/OT hours only. Normal and holiday hours belong to the sheet of their primary site.'
           );
         }
 
@@ -135,17 +137,20 @@ export class GuardMonthlyHoursService {
             normalHours: existing.normalHours,
             holidayHours: existing.holidayHours,
             sundayHours: existing.sundayHours,
+            otHours: existing.otHours || 0,
           };
           const changed =
             previous.normalHours !== next.normalHours ||
             previous.holidayHours !== next.holidayHours ||
             previous.sundayHours !== next.sundayHours ||
+            previous.otHours !== next.otHours ||
             (entry.notes ?? existing.notes) !== existing.notes;
 
           if (changed) {
             existing.normalHours = next.normalHours;
             existing.holidayHours = next.holidayHours;
             existing.sundayHours = next.sundayHours;
+            existing.otHours = next.otHours;
             if (entry.notes !== undefined) existing.notes = entry.notes;
             existing.updatedBy = params.userId as any;
             existing.changeHistory.push({
@@ -178,7 +183,7 @@ export class GuardMonthlyHoursService {
             source: params.source || 'HR_MANUAL',
             recordedBy: params.userId,
             updatedBy: params.userId,
-            changeHistory: [{ previous: { normalHours: 0, holidayHours: 0, sundayHours: 0 }, new: next, changedBy: params.userId, changedAt: new Date() }],
+            changeHistory: [{ previous: { normalHours: 0, holidayHours: 0, sundayHours: 0, otHours: 0 }, new: next, changedBy: params.userId, changedAt: new Date() }],
           });
           await AuditService.log({
             userId: params.userId,
@@ -275,7 +280,7 @@ export class GuardMonthlyHoursService {
 
         const warnings: string[] = [];
         if (sheet && daily) {
-          const sheetTotal = round2(sheet.normalHours + sheet.holidayHours + sheet.sundayHours);
+          const sheetTotal = round2(sheet.normalHours + sheet.holidayHours + sheet.sundayHours + sheet.otHours);
           if (Math.abs(sheetTotal - daily.totalHours) > 0.01) {
             warnings.push(
               `Monthly total ${sheetTotal}h differs from daily records ${daily.totalHours}h — the monthly sheet is what payroll will use.`
@@ -312,6 +317,7 @@ export class GuardMonthlyHoursService {
                 normalHours: sheet.normalHours,
                 holidayHours: sheet.holidayHours,
                 sundayHours: sheet.sundayHours,
+                otHours: sheet.otHours || 0,
                 notes: sheet.notes || '',
               }
             : null,
@@ -335,6 +341,7 @@ export class GuardMonthlyHoursService {
         totalNormal: round2(sheets.reduce((s, x) => s + x.normalHours, 0)),
         totalHoliday: round2(sheets.reduce((s, x) => s + x.holidayHours, 0)),
         totalSunday: round2(sheets.reduce((s, x) => s + x.sundayHours, 0)),
+        totalOt: round2(sheets.reduce((s, x) => s + (x.otHours || 0), 0)),
       },
     };
   }
@@ -410,7 +417,8 @@ export class GuardMonthlyHoursService {
       if (sheet) {
         return {
           normalHours: round2(sheet.normalHours),
-          otHours: round2(sheet.sundayHours),
+          sundayHours: round2(sheet.sundayHours),
+          otHours: round2(sheet.otHours || 0),
           holidayHours: round2(sheet.holidayHours),
           source: 'MONTHLY' as const,
         };
@@ -419,7 +427,8 @@ export class GuardMonthlyHoursService {
       if (daily) {
         return {
           normalHours: round2(daily.normalHours),
-          otHours: round2(daily.sundayHours),
+          sundayHours: round2(daily.sundayHours),
+          otHours: 0,
           holidayHours: round2(daily.holidayHours),
           source: 'DAILY' as const,
         };
@@ -432,7 +441,7 @@ export class GuardMonthlyHoursService {
       siteName: string;
       siteCode: string;
       workers: any[];
-      totals: { normalHours: number; otHours: number; holidayHours: number; extraOtHours: number; totalOtHours: number };
+      totals: { normalHours: number; sundayHours: number; otHours: number; holidayHours: number; extraOtHours: number; totalOtHours: number };
     }>();
     const groupFor = (sId: string | null) => {
       const key = sId || 'UNASSIGNED';
@@ -443,7 +452,7 @@ export class GuardMonthlyHoursService {
           siteName: info?.siteName || 'No primary site',
           siteCode: info?.siteCode || '',
           workers: [],
-          totals: { normalHours: 0, otHours: 0, holidayHours: 0, extraOtHours: 0, totalOtHours: 0 },
+          totals: { normalHours: 0, sundayHours: 0, otHours: 0, holidayHours: 0, extraOtHours: 0, totalOtHours: 0 },
         });
       }
       return groups.get(key)!;
@@ -462,6 +471,7 @@ export class GuardMonthlyHoursService {
 
       const atPrimary = primarySiteId ? hoursAt(guardId, primarySiteId) : null;
       const normalHours = round2(atPrimary?.normalHours || 0);
+      const sundayHours = round2(atPrimary?.sundayHours || 0);
       const otHours = round2(atPrimary?.otHours || 0);
       const holidayHours = round2(atPrimary?.holidayHours || 0);
 
@@ -472,7 +482,7 @@ export class GuardMonthlyHoursService {
         .map((sId) => {
           const h = hoursAt(guardId, sId);
           if (!h) return null;
-          const extraOt = round2(h.normalHours + h.otHours);
+          const extraOt = round2(h.normalHours + h.sundayHours + h.otHours);
           if (extraOt <= 0 && h.holidayHours <= 0) return null;
           return {
             siteId: sId,
@@ -496,17 +506,19 @@ export class GuardMonthlyHoursService {
         },
         role: primaryAssignment?.role || 'GUARD',
         normalHours,
+        sundayHours,
         otHours,
         holidayHours,
         extraSites,
         extraOtHours,
-        totalOtHours: round2(otHours + extraOtHours),
+        totalOtHours: round2(sundayHours + otHours + extraOtHours),
       });
       group.totals.normalHours = round2(group.totals.normalHours + normalHours);
+      group.totals.sundayHours = round2(group.totals.sundayHours + sundayHours);
       group.totals.otHours = round2(group.totals.otHours + otHours);
       group.totals.holidayHours = round2(group.totals.holidayHours + holidayHours);
       group.totals.extraOtHours = round2(group.totals.extraOtHours + extraOtHours);
-      group.totals.totalOtHours = round2(group.totals.totalOtHours + otHours + extraOtHours);
+      group.totals.totalOtHours = round2(group.totals.totalOtHours + sundayHours + otHours + extraOtHours);
     }
 
     const sites = [...groups.values()]
@@ -578,20 +590,20 @@ export class GuardMonthlyHoursService {
 
     const byGuard = new Map<string, {
       guardId: string;
-      sites: { siteId: string; siteName?: string; normalHours: number; holidayHours: number; sundayHours: number; source: 'MONTHLY' | 'DAILY' }[];
-      totals: { normalHours: number; holidayHours: number; sundayHours: number };
+      sites: { siteId: string; siteName?: string; normalHours: number; holidayHours: number; sundayHours: number; otHours: number; source: 'MONTHLY' | 'DAILY' }[];
+      totals: { normalHours: number; holidayHours: number; sundayHours: number; otHours: number };
       source: 'MONTHLY' | 'DAILY';
     }>();
 
     const pushSite = (
       gId: string,
-      site: { siteId: string; siteName?: string; normalHours: number; holidayHours: number; sundayHours: number; source: 'MONTHLY' | 'DAILY' }
+      site: { siteId: string; siteName?: string; normalHours: number; holidayHours: number; sundayHours: number; otHours: number; source: 'MONTHLY' | 'DAILY' }
     ) => {
       if (!byGuard.has(gId)) {
         byGuard.set(gId, {
           guardId: gId,
           sites: [],
-          totals: { normalHours: 0, holidayHours: 0, sundayHours: 0 },
+          totals: { normalHours: 0, holidayHours: 0, sundayHours: 0, otHours: 0 },
           source: site.source,
         });
       }
@@ -600,6 +612,7 @@ export class GuardMonthlyHoursService {
       entry.totals.normalHours = round2(entry.totals.normalHours + site.normalHours);
       entry.totals.holidayHours = round2(entry.totals.holidayHours + site.holidayHours);
       entry.totals.sundayHours = round2(entry.totals.sundayHours + site.sundayHours);
+      entry.totals.otHours = round2(entry.totals.otHours + site.otHours);
       if (site.source === 'MONTHLY') entry.source = 'MONTHLY';
     };
 
@@ -612,6 +625,7 @@ export class GuardMonthlyHoursService {
         normalHours: sheet.normalHours,
         holidayHours: sheet.holidayHours,
         sundayHours: sheet.sundayHours,
+        otHours: sheet.otHours || 0,
         source: 'MONTHLY',
       });
     }
@@ -623,6 +637,7 @@ export class GuardMonthlyHoursService {
         normalHours: round2(row.normalHours),
         holidayHours: round2(row.holidayHours),
         sundayHours: round2(row.sundayHours || 0),
+        otHours: 0,
         source: 'DAILY',
       });
     }

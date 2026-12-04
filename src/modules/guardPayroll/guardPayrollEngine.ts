@@ -46,6 +46,7 @@ export interface PayrollConfigNumbers {
 }
 
 export interface SiteHoursBuckets {
+  otHours: number;
   normalHours: number;
   holidayHours: number;
   sundayHours: number;
@@ -95,6 +96,7 @@ export interface PrimarySiteCalculation extends SiteHoursBuckets {
   normalPay: number;
   holidayPay: number;
   sundayPay: number;
+  otPay: number;
   transportPaid: number;
   siteEarnings: number;
 }
@@ -133,6 +135,7 @@ export function computePrimarySite(input: EngineSiteInput, config: PayrollConfig
     normalHours: input.hours.normalHours || 0,
     holidayHours: input.hours.holidayHours || 0,
     sundayHours: input.hours.sundayHours || 0,
+    otHours: input.hours.otHours || 0,
   };
 
   const otRate = round4(compensationAmount / cfg.standardMonthlyHours);
@@ -147,12 +150,13 @@ export function computePrimarySite(input: EngineSiteInput, config: PayrollConfig
   // (policy 2026-12). The field stays on the record so the sheet and payslip can
   // still show what was worked; it contributes nothing to earnings or tax.
   const holidayPay = 0;
-  // sundayHours is the OT bucket: Sunday/rest-day work is paid at the OT rate.
+  // Sunday and OT hours are both paid at the site's OT rate; holiday hours are not.
   const sundayPay = round2(hours.sundayHours * otRate);
-  const primaryTaxable = round2(normalPay + sundayPay);
+  const otPay = round2(hours.otHours * otRate);
+  const primaryTaxable = round2(normalPay + sundayPay + otPay);
 
   // Transport belongs to the primary site and follows attendance: zero hours → zero earnings.
-  const hasHours = hours.normalHours + hours.holidayHours + hours.sundayHours > 0;
+  const hasHours = hours.normalHours + hours.holidayHours + hours.sundayHours + hours.otHours > 0;
   const transportPaid = hasHours ? transportFull : 0;
 
   return {
@@ -171,6 +175,7 @@ export function computePrimarySite(input: EngineSiteInput, config: PayrollConfig
     normalPay,
     holidayPay,
     sundayPay,
+    otPay,
     transportPaid,
     siteEarnings: round2(primaryTaxable + transportPaid),
   };
@@ -184,11 +189,12 @@ export function computeAdditionalSite(input: EngineSiteInput, config: PayrollCon
     normalHours: input.hours.normalHours || 0,
     holidayHours: input.hours.holidayHours || 0,
     sundayHours: input.hours.sundayHours || 0,
+    otHours: input.hours.otHours || 0,
   };
   const otRate = round4(input.compensationAmount / cfg.standardMonthlyHours);
   // An additional site is paid at that site's OT rate; holiday hours there are
   // recorded but not paid, so they stay out of the paid-hour total.
-  const paidHours = round2(hours.normalHours + hours.sundayHours);
+  const paidHours = round2(hours.normalHours + hours.sundayHours + hours.otHours);
   return {
     siteId: input.siteId,
     compensationAmount: input.compensationAmount,
@@ -216,7 +222,7 @@ export function computeGuardPayroll(input: {
 
   // Pension uses actual primary-site normal + Sunday pay, each at its own rate.
   // Holiday pay, additional sites and transport remain excluded.
-  const pensionablePay = round2(primary.normalPay + primary.sundayPay);
+  const pensionablePay = round2(primary.normalPay + primary.sundayPay + primary.otPay);
   const pensionBase = input.pensionEnrolled && input.pension && pensionablePay > 0
     ? round2(Math.min(Math.max(pensionablePay, input.pension.minPensionableSalary ?? 0), input.pension.maxPensionableSalary ?? Infinity))
     : 0;
@@ -233,7 +239,7 @@ export function computeGuardPayroll(input: {
   // sites — transport and unpaid holiday hours excluded. Like the staff calculation,
   // the employee pension is NOT subtracted from the tax base (it is withheld
   // separately as a deduction).
-  const taxableEarnings = round2(primary.normalPay + primary.sundayPay + additionalTotal);
+  const taxableEarnings = round2(primary.normalPay + primary.sundayPay + primary.otPay + additionalTotal);
   const incomeTax = round2(computeProgressiveTax(taxableEarnings, input.taxBrackets));
 
   const deductions = (input.deductions || []).map((d) => ({ ...d, amount: round2(d.amount) }));

@@ -4,9 +4,10 @@ import mongoose, { Schema, Document } from 'mongoose';
  * MONTHLY TOTAL HOURS — the second way to record guard attendance.
  *
  * The site officer enters ONE total per guard + site + month and classifies
- * it into three buckets:
+ * it into four buckets:
  *   • normalHours  — regular working hours (paid at the basic hourly rate)
- *   • sundayHours  — OT hours (Sunday / rest-day work, paid at the OT rate)
+ *   • sundayHours  — Sunday / rest-day work (paid at the OT rate)
+ *   • otHours      — extra overtime beyond the Sunday bucket (paid at the OT rate)
  *   • holidayHours — public-holiday hours (recorded only, NOT paid — 2026-12)
  *
  * Workers who are not primary at a site only enter OT hours there; their normal
@@ -17,6 +18,7 @@ import mongoose, { Schema, Document } from 'mongoose';
  * if monthly totals exist for a guard they take precedence over daily sums.
  */
 export interface IGuardMonthlyHours extends Document {
+  otHours: number;
   guardId: mongoose.Types.ObjectId;
   siteId: mongoose.Types.ObjectId;
   periodKey: string; // "YYYY-MM" calendar month
@@ -28,8 +30,8 @@ export interface IGuardMonthlyHours extends Document {
   recordedBy: mongoose.Types.ObjectId;
   updatedBy?: mongoose.Types.ObjectId;
   changeHistory: {
-    previous: { normalHours: number; holidayHours: number; sundayHours: number };
-    new: { normalHours: number; holidayHours: number; sundayHours: number };
+    previous: { normalHours: number; holidayHours: number; sundayHours: number; otHours: number };
+    new: { normalHours: number; holidayHours: number; sundayHours: number; otHours: number };
     reason?: string;
     changedBy: mongoose.Types.ObjectId;
     changedAt: Date;
@@ -70,6 +72,15 @@ const guardMonthlyHoursSchema = new Schema<IGuardMonthlyHours>(
         message: 'Hours support at most 2 decimal places',
       },
     },
+    otHours: {
+      type: Number,
+      default: 0,
+      min: [0, 'Hours cannot be negative'],
+      validate: {
+        validator: (v: number) => Math.round(v * 100) / 100 === v,
+        message: 'Hours support at most 2 decimal places',
+      },
+    },
     notes: { type: String, trim: true },
     source: { type: String, default: 'HR_MANUAL' },
     recordedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
@@ -78,12 +89,14 @@ const guardMonthlyHoursSchema = new Schema<IGuardMonthlyHours>(
       previous: {
         normalHours: { type: Number, default: 0 },
         holidayHours: { type: Number, default: 0 },
-        sundayHours: { type: Number, default: 0 },
+                  sundayHours: { type: Number, default: 0 },
+          otHours: { type: Number, default: 0 },
       },
       new: {
         normalHours: { type: Number, required: true },
         holidayHours: { type: Number, required: true },
         sundayHours: { type: Number, required: true },
+        otHours: { type: Number, required: true },
       },
       reason: { type: String, trim: true },
       changedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },

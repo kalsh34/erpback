@@ -7,8 +7,8 @@
  * Available inputs already in the system:
  *  • GuardAttendanceRecord — daily hours per guard per site (periodKey month)
  *  • GuardMonthlyHours — monthly total sheets, classified into:
- *      normalHours / holidayHours / sundayHours
- *    (holiday & Sunday hours are the OT-rate hours in the new logic)
+ *      normalHours / sundayHours / otHours / holidayHours
+ *    (Sunday and OT hours are paid at the site OT rate; holiday hours are not paid)
  *  • GuardMonthlyHoursService.getPayrollHours(year, month) —
  *    canonical feed: monthly sheets win, daily sums are the fallback
  *  • PrimarySiteAssignment (hourlyRate per guard+site)

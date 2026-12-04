@@ -48,6 +48,7 @@ export interface GuardAttendanceSummary {
   normalHours: number;
   holidayHours: number;
   sundayHours: number;
+  otHours: number;
   totalHours: number;
   standardMonthlyHours: number | null;
   percentageOfStandard: number | null;
@@ -156,7 +157,8 @@ export class AttendanceSummaryService {
       const normalHours = round2(hours?.totals.normalHours || 0);
       const holidayHours = round2(hours?.totals.holidayHours || 0);
       const sundayHours = round2(hours?.totals.sundayHours || 0);
-      const totalHours = round2(normalHours + holidayHours + sundayHours);
+      const otHours = round2(hours?.totals.otHours || 0);
+      const totalHours = round2(normalHours + holidayHours + sundayHours + otHours);
       const source: 'MONTHLY' | 'DAILY' | 'NONE' = hours?.source || 'NONE';
 
       const shortfall = Math.max(0, std - totalHours);
@@ -170,6 +172,7 @@ export class AttendanceSummaryService {
         normalHours,
         holidayHours,
         sundayHours,
+        otHours,
         totalHours,
         standardMonthlyHours: std,
         percentageOfStandard: std > 0 ? round2((totalHours / std) * 100) : null,

@@ -144,7 +144,7 @@ export class GuardPayrollController {
           siteName: r.primarySite.siteName,
         },
         normalHours: r.primarySite.normalHours,
-        otHours: r.primarySite.holidayHours + r.primarySite.sundayHours,
+        otHours: r.primarySite.sundayHours + (r.primarySite.otHours || 0),
         regularOtHours: r.primarySite.sundayHours,
         holidayOtHours: r.primarySite.holidayHours,
         grossPay: r.grossEarnings,

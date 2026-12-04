@@ -34,7 +34,7 @@ export interface CalculateOptions {
 }
 
 const EDITABLE_STATUSES = [PayrollRecordStatus.DRAFT, PayrollRecordStatus.CALCULATED, PayrollRecordStatus.RETURNED];
-const ZERO_HOURS: SiteHoursBuckets = { normalHours: 0, holidayHours: 0, sundayHours: 0 };
+const ZERO_HOURS: SiteHoursBuckets = { normalHours: 0, holidayHours: 0, sundayHours: 0, otHours: 0 };
 
 function monthWindow(periodKey: string) {
   if (!/^\d{4}-\d{2}$/.test(periodKey)) throw ApiError.badRequest('periodKey must be in YYYY-MM format');
@@ -248,6 +248,7 @@ export class GuardPayrollRunService {
           normalHours: found.normalHours || 0,
           holidayHours: found.holidayHours || 0,
           sundayHours: found.sundayHours || 0,
+          otHours: found.otHours || 0,
         };
       };
 
@@ -268,6 +269,7 @@ export class GuardPayrollRunService {
           normalHours: 0 as number,
           holidayHours: 0 as number,
           sundayHours: 0 as number,
+          otHours: 0 as number,
         })),
         ];
       const seenSecondary = new Set<string>();
@@ -279,6 +281,7 @@ export class GuardPayrollRunService {
           normalHours: entryHours?.normalHours || 0,
           holidayHours: entryHours?.holidayHours || 0,
           sundayHours: entryHours?.sundayHours || 0,
+          otHours: entryHours?.otHours || 0,
         };
         if (hours.normalHours + hours.holidayHours + hours.sundayHours === 0) continue;
         // Hours-only sites carry no assignment row, so they fall back to the guard tier.
@@ -379,6 +382,7 @@ export class GuardPayrollRunService {
           normalHours: site.normalHours,
           holidayHours: site.holidayHours,
           sundayHours: site.sundayHours,
+          otHours: site.otHours,
           totalHours: site.totalHours,
           siteEarnings: site.siteEarnings,
         })),
@@ -508,7 +512,7 @@ export class GuardPayrollRunService {
         if (!h) issues.push({ code: 'MISSING_ATTENDANCE', employeeCode: g.employeeCode, message: `Enter attendance for ${site?.siteName || sid} in ${periodKey}.` });
         if (!rate) issues.push({ code: 'NO_SITE_COMPENSATION', employeeCode: g.employeeCode, message: `Configure the ${tierLabel(role)} for ${site?.siteName || sid} (${role === 'SUPERVISOR' ? 'site leader' : 'guard'}).` });
         return { siteId: sid, siteName: site?.siteName || sid, siteCode: site?.siteCode, role, isPrimary: !!a.isPrimary, compensationAmount: rate?.compensationAmount ?? null,
-          normalHours: h?.normalHours ?? 0, sundayHours: h?.sundayHours ?? 0, holidayHours: h?.holidayHours ?? 0, source: h?.source || 'MISSING' };
+          normalHours: h?.normalHours ?? 0, sundayHours: h?.sundayHours ?? 0, otHours: h?.otHours ?? 0, holidayHours: h?.holidayHours ?? 0, source: h?.source || 'MISSING' };
       });
       return { employeeId: id, employeeCode: g.employeeCode, guardName: [g.firstName, g.middleName, g.lastName].filter(Boolean).join(' '), sites };
     });

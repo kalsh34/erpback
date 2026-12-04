@@ -5,7 +5,7 @@ import mongoose, { Schema, Document } from 'mongoose';
  *
  * Every value used by the calculation is copied in here (site, primary /
  * additional status, compensation, transport %, OT rate, basic salary,
- * basic hourly rate, normal/holiday/Sunday hours, site earnings, pension
+ * basic hourly rate, normal / Sunday / OT / holiday hours, site earnings, pension
  * base, taxable earnings, tax, deductions, net pay). Finalized payroll NEVER
  * changes when contracts, assignments, compensations or attendance change
  * later — the record is the historical evidence.
@@ -35,9 +35,11 @@ export interface IPrimarySiteSnapshot {
   normalHours: number;
   holidayHours: number;
   sundayHours: number;
+  otHours: number;
   normalPay: number;
   holidayPay: number;
   sundayPay: number;
+  otPay: number;
   transportPaid: number;
   siteEarnings: number;
 }
@@ -54,6 +56,7 @@ export interface IAdditionalSiteSnapshot {
   normalHours: number;
   holidayHours: number;
   sundayHours: number;
+  otHours: number;
   totalHours: number;
   siteEarnings: number;
 }
@@ -131,9 +134,11 @@ const guardPayrollRecordSchema = new Schema<IGuardPayrollRecord>(
       normalHours: { type: Number, default: 0 },
       holidayHours: { type: Number, default: 0 },
       sundayHours: { type: Number, default: 0 },
+      otHours: { type: Number, default: 0 },
       normalPay: { type: Number, default: 0 },
       holidayPay: { type: Number, default: 0 },
       sundayPay: { type: Number, default: 0 },
+      otPay: { type: Number, default: 0 },
       transportPaid: { type: Number, default: 0 },
       siteEarnings: { type: Number, default: 0 },
     },
@@ -149,6 +154,7 @@ const guardPayrollRecordSchema = new Schema<IGuardPayrollRecord>(
       normalHours: { type: Number, default: 0 },
       holidayHours: { type: Number, default: 0 },
       sundayHours: { type: Number, default: 0 },
+      otHours: { type: Number, default: 0 },
       totalHours: { type: Number, default: 0 },
       siteEarnings: { type: Number, default: 0 },
     }],

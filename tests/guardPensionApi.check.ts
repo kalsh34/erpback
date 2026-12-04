@@ -45,7 +45,7 @@ async function main() {
     await GuardMonthlyHours.create({ guardId: employee._id, siteId: primary._id, periodKey: '2026-10', normalHours: c.normal, sundayHours: c.sunday, holidayHours: c.holiday, recordedBy: admin._id });
     if (c.code === 'PENSION-01') {
       await PrimarySiteAssignment.create({ guardId: employee._id, siteId: secondary._id, isPrimary: false, effectiveFrom: start, standardMonthlyHours: 240, hourlyRate: 0 });
-      await GuardMonthlyHours.create({ guardId: employee._id, siteId: secondary._id, periodKey: '2026-10', normalHours: 20, sundayHours: 4, holidayHours: 4, recordedBy: admin._id });
+      await GuardMonthlyHours.create({ guardId: employee._id, siteId: secondary._id, periodKey: '2026-10', normalHours: 20, sundayHours: 4, otHours: 0, holidayHours: 4, recordedBy: admin._id });
     }
   }
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {
