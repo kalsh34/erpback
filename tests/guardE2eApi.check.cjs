@@ -65,7 +65,7 @@ async function denied(name,method,route,status,body,auth){const r=await request(
  if(!unrated)unrated=await api('POST','/sites',{siteCode:'E2E-NORATE',siteName:'TEST missing-rate regression',location:'TEST ONLY',siteType:'COMMERCIAL',agreedManpower:1,actualManpower:0});
  let assignments=await api('GET',`/guards/${fixture.guards[0].id}/sites`);
  if(!assignments.some(a=>a.siteId._id===unrated._id))await api('POST','/guards/assign-site',{guardId:fixture.guards[0].id,siteId:unrated._id,effectiveFrom:'2027-01-01',role:'GUARD'});
- const additional={guardId:fixture.guards[0].id,siteId:unrated._id,normalHours:8,sundayHours:0,holidayHours:0};
+ const additional={guardId:fixture.guards[0].id,siteId:unrated._id,normalHours:8,sundayHours:0};
  await api('POST','/attendance/monthly-sheet',{year:2027,month:1,entries:[...fixture.attendance,additional]});
  const missing=await api('POST','/guard-payroll/runs',{periodKey:'2027-01'});check('Missing additional-site rate blocks partial pay',missing.run.problems.some(p=>p.code==='NO_ADDITIONAL_SITE_COMPENSATION')&&!missing.records.some(r=>r.employeeId===fixture.guards[0].id));
  await denied('Missing additional-site rate blocks submission','POST',`/guard-payroll/runs/${missing.run._id}/submit`,400,{});

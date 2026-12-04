@@ -34,18 +34,18 @@ async function main() {
   await TaxBracket.create({ name: 'Test tax', kind: 'GUARD', effectiveFrom: start, brackets: [{ min: 0, max: null, rate: 0 }] });
   await PensionRule.create({ name: 'Test pension', kind: 'GUARD', effectiveFrom: start, employeePercent: 7, employerPercent: 11 });
   const cases = [
-    { code: 'PENSION-01', name: 'Normal Sunday', normal: 200, sunday: 24, holiday: 8, base: 9200, employee: 644, employer: 1012, gross: 12730, net: 12086 },
-    { code: 'PENSION-02', name: 'Sunday Only', normal: 0, sunday: 8, holiday: 0, base: 400, employee: 28, employer: 44, gross: 2480, net: 2452 },
-    { code: 'PENSION-03', name: 'Holiday Only', normal: 0, sunday: 0, holiday: 8, base: 0, employee: 0, employer: 0, gross: 2480, net: 2480 },
+    { code: 'PENSION-01', name: 'Normal Sunday', normal: 200, sunday: 24, ot: 0, base: 9200, employee: 644, employer: 1012, gross: 12180, net: 11536 },
+    { code: 'PENSION-02', name: 'Sunday Only', normal: 0, sunday: 8, ot: 0, base: 400, employee: 28, employer: 44, gross: 2480, net: 2452 },
+    { code: 'PENSION-03', name: 'OT Only', normal: 0, sunday: 0, ot: 8, base: 400, employee: 28, employer: 44, gross: 2480, net: 2452 },
   ];
   for (const c of cases) {
     const employee = await Employee.create({ employeeCode: c.code, firstName: c.name, lastName: 'Fixture', category: 'GUARD', status: 'CONTRACTED', homeSiteId: primary._id, bankName: 'Test Bank', accountNumber: 'TEST-NOT-PAYABLE' });
     await Contract.create({ employeeId: employee._id, contractStartDate: start, wage: 12000, pensionEnrolled: true });
     await PrimarySiteAssignment.create({ guardId: employee._id, siteId: primary._id, isPrimary: true, effectiveFrom: start, standardMonthlyHours: 240, hourlyRate: 0 });
-    await GuardMonthlyHours.create({ guardId: employee._id, siteId: primary._id, periodKey: '2026-10', normalHours: c.normal, sundayHours: c.sunday, holidayHours: c.holiday, recordedBy: admin._id });
+    await GuardMonthlyHours.create({ guardId: employee._id, siteId: primary._id, periodKey: '2026-10', normalHours: c.normal, sundayHours: c.sunday, otHours: c.ot, recordedBy: admin._id });
     if (c.code === 'PENSION-01') {
       await PrimarySiteAssignment.create({ guardId: employee._id, siteId: secondary._id, isPrimary: false, effectiveFrom: start, standardMonthlyHours: 240, hourlyRate: 0 });
-      await GuardMonthlyHours.create({ guardId: employee._id, siteId: secondary._id, periodKey: '2026-10', normalHours: 20, sundayHours: 4, otHours: 0, holidayHours: 4, recordedBy: admin._id });
+      await GuardMonthlyHours.create({ guardId: employee._id, siteId: secondary._id, periodKey: '2026-10', normalHours: 20, sundayHours: 4, otHours: 0, recordedBy: admin._id });
     }
   }
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {

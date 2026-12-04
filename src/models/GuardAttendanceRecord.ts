@@ -25,7 +25,7 @@ export interface IGuardAttendanceRecord extends Document {
   date: string; // YYYY-MM-DD (local calendar date)
   dayOfMonth: number;
   hoursWorked: number;
-  isHoliday: boolean;
+
   periodKey: string; // "YYYY-MM" calendar month of the work date
   status: GuardAttendanceStatus;
   source: AttendanceSource;
@@ -47,7 +47,7 @@ const guardAttendanceSchema = new Schema<IGuardAttendanceRecord>(
     date: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
     dayOfMonth: { type: Number, required: true },
     hoursWorked: { type: Number, required: true, min: 0.01 },
-    isHoliday: { type: Boolean, default: false },
+
     periodKey: { type: String, required: true, match: /^\d{4}-\d{2}$/ },
     status: { type: String, enum: Object.values(GuardAttendanceStatus), default: GuardAttendanceStatus.ACTIVE },
     source: { type: String, enum: Object.values(AttendanceSource), default: AttendanceSource.OPERATIONS_EDIT },

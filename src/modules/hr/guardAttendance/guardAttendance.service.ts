@@ -23,7 +23,7 @@ interface AuditCtx { userId: string; ip?: string; ua?: string }
 export interface AttendanceEntryInput {
   guardId: string;
   hoursWorked: number;
-  isHoliday?: boolean;
+
   notes?: string;
 }
 
@@ -161,10 +161,10 @@ export class GuardAttendanceService {
 
     if (existing) {
       const previousHours = existing.hoursWorked;
-      if (previousHours !== hours || existing.isHoliday !== !!entry.isHoliday || (entry.notes ?? existing.notes) !== existing.notes) {
+      if (previousHours !== hours || (entry.notes ?? existing.notes) !== existing.notes) {
         await this.assertDayTotal(entry.guardId, date, hours, existing._id as any);
         existing.hoursWorked = hours;
-        existing.isHoliday = !!entry.isHoliday;
+
         existing.periodKey = periodKey;
         if (entry.notes !== undefined) existing.notes = entry.notes;
         existing.updatedBy = userId as any;
@@ -181,8 +181,8 @@ export class GuardAttendanceService {
           action: 'GUARD_ATTENDANCE_UPDATE',
           entity: 'GuardAttendanceRecord',
           entityId: (existing._id as any).toString(),
-          oldValues: { hoursWorked: previousHours, isHoliday: !!(entry.isHoliday ?? existing.isHoliday) },
-          newValues: { hoursWorked: hours, isHoliday: !!entry.isHoliday, date, siteId },
+          oldValues: { hoursWorked: previousHours },
+          newValues: { hoursWorked: hours, date, siteId },
           ipAddress: auditCtx?.ip,
           userAgent: auditCtx?.ua,
         });
@@ -199,7 +199,7 @@ export class GuardAttendanceService {
       date,
       dayOfMonth: this.parseDate(date).getDate(),
       hoursWorked: hours,
-      isHoliday: !!entry.isHoliday,
+
       periodKey,
       status: GuardAttendanceStatus.ACTIVE,
       source: params.source || AttendanceSource.OPERATIONS_EDIT,
@@ -213,7 +213,7 @@ export class GuardAttendanceService {
       action: 'GUARD_ATTENDANCE_CREATE',
       entity: 'GuardAttendanceRecord',
       entityId: (record._id as any).toString(),
-      newValues: { guardId: entry.guardId, siteId, date, hoursWorked: hours, isHoliday: !!entry.isHoliday },
+      newValues: { guardId: entry.guardId, siteId, date, hoursWorked: hours },
       ipAddress: auditCtx?.ip,
       userAgent: auditCtx?.ua,
     });
@@ -410,7 +410,7 @@ export class GuardAttendanceService {
       const sites = (hours?.sites || []).map((s) => ({ ...s,
         siteName: sitesById.get(s.siteId)?.siteName || s.siteName || 'Unknown site',
         siteCode: sitesById.get(s.siteId)?.siteCode || '', isPrimary: s.siteId === primarySiteId,
-        totalHours: Math.round((s.normalHours + s.sundayHours + s.holidayHours) * 100) / 100,
+        totalHours: Math.round((s.normalHours + s.sundayHours + (s.otHours || 0)) * 100) / 100,
         dayCount: 0,
       }));
       return { guard: { _id: guard._id, employeeCode: guard.employeeCode, firstName: guard.firstName, middleName: guard.middleName, lastName: guard.lastName, status: guard.status },
@@ -450,7 +450,7 @@ export class GuardAttendanceService {
       : [];
     const guardById = new Map(guards.map((g) => [g._id.toString(), g]));
 
-    const byGuard = new Map<string, Map<string, { totalHours: number; holidayHours: number; dayCount: number }>>();
+    const byGuard = new Map<string, Map<string, { totalHours: number; dayCount: number }>>();
     for (const rec of records) {
       const gId = rec.guardId.toString();
       // siteId is populated here — key by its _id, not the document string.
@@ -458,9 +458,9 @@ export class GuardAttendanceService {
       const sId = (siteDoc && siteDoc._id ? siteDoc._id : siteDoc).toString();
       if (!byGuard.has(gId)) byGuard.set(gId, new Map());
       const perSite = byGuard.get(gId)!;
-      const bucket = perSite.get(sId) || { totalHours: 0, holidayHours: 0, dayCount: 0 };
+      const bucket = perSite.get(sId) || { totalHours: 0, dayCount: 0 };
       bucket.totalHours = Math.round((bucket.totalHours + rec.hoursWorked) * 100) / 100;
-      if (rec.isHoliday) bucket.holidayHours = Math.round((bucket.holidayHours + rec.hoursWorked) * 100) / 100;
+
       bucket.dayCount += 1;
       perSite.set(sId, bucket);
     }
@@ -527,8 +527,8 @@ export class GuardAttendanceService {
       {
         $group: {
           _id: { guardId: '$guardId', siteId: '$siteId' },
-          normalHours: { $sum: { $cond: [{ $eq: ['$isHoliday', false] }, '$hoursWorked', 0] } },
-          holidayHours: { $sum: { $cond: [{ $eq: ['$isHoliday', true] }, '$hoursWorked', 0] } },
+          normalHours: { $sum: '$hoursWorked' },
+
           dayCount: { $sum: 1 },
         },
       },
@@ -538,7 +538,7 @@ export class GuardAttendanceService {
       guardId: String(r._id.guardId),
       siteId: String(r._id.siteId),
       normalHours: Math.round(r.normalHours * 100) / 100,
-      holidayHours: Math.round(r.holidayHours * 100) / 100,
+
       dayCount: r.dayCount,
     }));
   }

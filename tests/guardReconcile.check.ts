@@ -33,16 +33,16 @@ async function main() {
     const primary = r.primarySite ?? {};
     const ps = sheetBy(eid, String(primary.siteId ?? ''));
     const att = ps
-      ? { normal: ps.normalHours ?? 0, sunday: ps.sundayHours ?? 0, holiday: ps.holidayHours ?? 0 }
-      : { normal: 0, sunday: 0, holiday: 0 };
-    const expectedPrimaryHours = round2(att.normal + att.sunday + att.holiday);
+      ? { normal: ps.normalHours ?? 0, sunday: ps.sundayHours ?? 0, ot: ps.otHours ?? 0 }
+      : { normal: 0, sunday: 0, ot: 0 };
+    const expectedPrimaryHours = round2(att.normal + att.sunday + att.ot);
     const expectedPrimaryEarnings = round2(
-      att.normal * (primary.basicHourlyRate ?? 0) + (att.sunday + att.holiday) * (primary.otRate ?? 0)
+      att.normal * (primary.basicHourlyRate ?? 0) + (att.sunday + att.ot) * (primary.otRate ?? 0)
     );
     const additional = (r.additionalSites ?? []) as any[];
     const expectedAdditionalEarnings = round2(additional.reduce((s: number, a: any) => {
       const sh = sheetBy(eid, String(a.siteId ?? ''));
-      const hours = sh ? (sh.normalHours ?? 0) + (sh.sundayHours ?? 0) + (sh.holidayHours ?? 0) : 0;
+      const hours = sh ? (sh.normalHours ?? 0) + (sh.sundayHours ?? 0) + (sh.otHours ?? 0) : 0;
       return s + hours * (a.otRate ?? 0);
     }, 0));
     const expectedGross = round2(expectedPrimaryEarnings + (primary.transportPaid ?? 0) + expectedAdditionalEarnings);
@@ -51,7 +51,7 @@ async function main() {
       employeeId: eid,
       employeeCode: r.snapshot?.employeeCode ?? r.employeeCode,
       attendance: att,
-      expectedPrimaryHours, storedPrimaryHours: round2(primary.normalHours + primary.sundayHours + primary.holidayHours),
+      expectedPrimaryHours, storedPrimaryHours: round2(primary.normalHours + primary.sundayHours + (primary.otHours ?? 0)),
       expectedPrimaryEarnings, expectedGross,
       expectedAdditionalEarnings,
       storedGross: round2(r.grossEarnings ?? 0),
@@ -66,13 +66,13 @@ async function main() {
     // Independently derive primary normal + actual Sunday pay from attendance.
     // Resolve the applicable rule rather than inferring enrollment from the result.
     const pensionRule = await StatutoryService.getPensionRuleForPeriod(new Date(`${r.periodKey}-01T00:00:00.000Z`));
-    const pensionablePay = round2(round2(att.normal * (primary.basicHourlyRate ?? 0)) + round2(att.sunday * (primary.otRate ?? 0)));
+    const pensionablePay = round2(round2(att.normal * (primary.basicHourlyRate ?? 0)) + round2((att.sunday + att.ot) * (primary.otRate ?? 0)));
     const expectedPensionBase = r.snapshot?.pensionEnrolled && pensionRule && pensionablePay > 0
       ? round2(Math.min(Math.max(pensionablePay, pensionRule.minPensionableSalary ?? 0), pensionRule.maxPensionableSalary ?? Infinity)) : 0;
     rec.pensionBaseMatchesRule = Math.abs(rec.storedPensionBase - expectedPensionBase) < 0.02;
     rec.transportEquals20pct = Math.abs(rec.storedTransport - round2((primary.remaining ?? 0) * (primary.transportPercent ?? 20) / 100)) < 0.02;
     rec.primaryHoursMatch = Math.abs(rec.expectedPrimaryHours - rec.storedPrimaryHours) < 0.02;
-    rec.primaryEarningsMatch = Math.abs(rec.expectedPrimaryEarnings - round2((primary.normalPay ?? 0) + (primary.sundayPay ?? 0) + (primary.holidayPay ?? 0))) < 0.02;
+    rec.primaryEarningsMatch = Math.abs(rec.expectedPrimaryEarnings - round2((primary.normalPay ?? 0) + (primary.sundayPay ?? 0) + (primary.otPay ?? 0))) < 0.02;
     rec.grossMatch = Math.abs(rec.expectedGross - rec.storedGross) < 0.02;
     rec.taxBaseMatch = Math.abs(rec.expectedTaxBase - rec.storedTaxable) < 0.02;
     out.reconciliations.push(rec);

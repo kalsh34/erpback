@@ -15,17 +15,17 @@ const r4 = n => Math.round(n * 10000) / 10000;
   const hours=fixture.attendance.find(a=>a.guardId===guard.id&&a.siteId===primarySite.id);
   const extra=fixture.attendance.find(a=>a.guardId===guard.id&&a.siteId===additionalSite.id);
   const compensation=primarySite.amount,otRate=r4(compensation/240),structural=r2(otRate*32),remaining=r2(compensation-structural),transport=r2(remaining*0.2),basic=r2(remaining-transport),basicHourly=r4(basic/208);
-  const normal=r2(hours.normalHours*basicHourly),sunday=r2(hours.sundayHours*otRate),holiday=r2(hours.holidayHours*otRate);
-  const additionalOT=r4(additionalSite.amount/240),additionalHours=extra.normalHours+extra.sundayHours+extra.holidayHours,additionalPay=r2(additionalHours*additionalOT);
-  const taxable=r2(normal+sunday+holiday+additionalPay),gross=r2(taxable+transport),pensionBase=r2(normal+sunday),pension=r2(pensionBase*0.07),employer=r2(pensionBase*0.11);
+  const normal=r2(hours.normalHours*basicHourly),sunday=r2(hours.sundayHours*otRate),ot=r2((hours.otHours||0)*otRate);
+  const additionalOT=r4(additionalSite.amount/240),additionalHours=extra.normalHours+extra.sundayHours+(extra.otHours||0),additionalPay=r2(additionalHours*additionalOT);
+  const taxable=r2(normal+sunday+ot+additionalPay),gross=r2(taxable+transport),pensionBase=r2(normal+sunday+ot),pension=r2(pensionBase*0.07),employer=r2(pensionBase*0.11);
   // Independent closed-form schedule: fixture bands 0/2000/4000/7000/10000/14000.
   const tax=r2(taxable<=2000?0:taxable<=4000?taxable*.15-300:taxable<=7000?taxable*.20-500:taxable<=10000?taxable*.25-850:taxable<=14000?taxable*.30-1350:taxable*.35-2050);
-  const expected={compensation,otRate,structural,remaining,transport,basic,basicHourly,normal,sunday,holiday,primaryPay:r2(normal+sunday+holiday+transport),additionalCompensation:additionalSite.amount,additionalOT,additionalHours,additionalPay,gross,pensionBase,pension,employer,taxable,tax,other:0,net:r2(gross-pension-tax)};
+  const expected={compensation,otRate,structural,remaining,transport,basic,basicHourly,normal,sunday,ot,primaryPay:r2(normal+sunday+ot+transport),additionalCompensation:additionalSite.amount,additionalOT,additionalHours,additionalPay,gross,pensionBase,pension,employer,taxable,tax,other:0,net:r2(gross-pension-tax)};
   const p=actual.primarySite,a=actual.additionalSites[0];
-  const observed={compensation:p.compensationAmount,otRate:p.otRate,structural:p.sundayStructuralAllocation,remaining:p.remaining,transport:p.transportPaid,basic:p.basicSalary,basicHourly:p.basicHourlyRate,normal:p.normalPay,sunday:p.sundayPay,holiday:p.holidayPay,primaryPay:p.siteEarnings,additionalCompensation:a.compensationAmount,additionalOT:a.otRate,additionalHours:a.totalHours,additionalPay:a.siteEarnings,gross:actual.grossEarnings,pensionBase:actual.pensionBase,pension:actual.employeePension,employer:actual.employerPension,taxable:actual.taxableEarnings,tax:actual.incomeTax,other:actual.totalDeductions,net:actual.netPay};
+  const observed={compensation:p.compensationAmount,otRate:p.otRate,structural:p.sundayStructuralAllocation,remaining:p.remaining,transport:p.transportPaid,basic:p.basicSalary,basicHourly:p.basicHourlyRate,normal:p.normalPay,sunday:p.sundayPay,ot:p.otPay,primaryPay:p.siteEarnings,additionalCompensation:a.compensationAmount,additionalOT:a.otRate,additionalHours:a.totalHours,additionalPay:a.siteEarnings,gross:actual.grossEarnings,pensionBase:actual.pensionBase,pension:actual.employeePension,employer:actual.employerPension,taxable:actual.taxableEarnings,tax:actual.incomeTax,other:actual.totalDeductions,net:actual.netPay};
   for(const key of Object.keys(expected)){assert.equal(observed[key],expected[key],`${guard.code}: ${key}`);assertions++;}
-  assert.deepEqual([p.normalHours,p.sundayHours,p.holidayHours],[hours.normalHours,hours.sundayHours,hours.holidayHours]);assertions++;
-  assert.deepEqual([a.normalHours,a.sundayHours,a.holidayHours],[extra.normalHours,extra.sundayHours,extra.holidayHours]);assertions++;
+  assert.deepEqual([p.normalHours,p.sundayHours,p.otHours||0],[hours.normalHours,hours.sundayHours,hours.otHours||0]);assertions++;
+  assert.deepEqual([a.normalHours,a.sundayHours,a.otHours||0],[extra.normalHours,extra.sundayHours,extra.otHours||0]);assertions++;
   rows.push({guardCode:guard.code,employeeId:guard.id,recordId:actual._id,expected,actual:observed,match:true});
   console.log(`PASS ${guard.code}: gross ${gross}, pension ${pension}, tax ${tax}, net ${expected.net}`);
  }

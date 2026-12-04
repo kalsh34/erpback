@@ -34,7 +34,7 @@ export interface CalculateOptions {
 }
 
 const EDITABLE_STATUSES = [PayrollRecordStatus.DRAFT, PayrollRecordStatus.CALCULATED, PayrollRecordStatus.RETURNED];
-const ZERO_HOURS: SiteHoursBuckets = { normalHours: 0, holidayHours: 0, sundayHours: 0, otHours: 0 };
+const ZERO_HOURS: SiteHoursBuckets = { normalHours: 0, sundayHours: 0, otHours: 0 };
 
 function monthWindow(periodKey: string) {
   if (!/^\d{4}-\d{2}$/.test(periodKey)) throw ApiError.badRequest('periodKey must be in YYYY-MM format');
@@ -246,7 +246,7 @@ export class GuardPayrollRunService {
         if (!found) return ZERO_HOURS;
         return {
           normalHours: found.normalHours || 0,
-          holidayHours: found.holidayHours || 0,
+
           sundayHours: found.sundayHours || 0,
           otHours: found.otHours || 0,
         };
@@ -267,7 +267,7 @@ export class GuardPayrollRunService {
         ...additionalAssignments.map((a) => ({
           siteId: ((a.siteId as any)?._id || a.siteId).toString(),
           normalHours: 0 as number,
-          holidayHours: 0 as number,
+
           sundayHours: 0 as number,
           otHours: 0 as number,
         })),
@@ -279,11 +279,11 @@ export class GuardPayrollRunService {
         const entryHours = hoursBySiteId.get(siteEntry.siteId);
         const hours = {
           normalHours: entryHours?.normalHours || 0,
-          holidayHours: entryHours?.holidayHours || 0,
+
           sundayHours: entryHours?.sundayHours || 0,
           otHours: entryHours?.otHours || 0,
         };
-        if (hours.normalHours + hours.holidayHours + hours.sundayHours === 0) continue;
+        if (hours.normalHours + hours.sundayHours + hours.otHours === 0) continue;
         // Hours-only sites carry no assignment row, so they fall back to the guard tier.
         const entryRole = additionalRoleBySite.get(siteEntry.siteId) || DEFAULT_COMPENSATION_ROLE;
         const comp = compensations.get(compensationKey(siteEntry.siteId, entryRole));
@@ -380,7 +380,7 @@ export class GuardPayrollRunService {
           compensationAmount: site.compensationAmount,
           otRate: site.otRate,
           normalHours: site.normalHours,
-          holidayHours: site.holidayHours,
+
           sundayHours: site.sundayHours,
           otHours: site.otHours,
           totalHours: site.totalHours,
@@ -512,7 +512,7 @@ export class GuardPayrollRunService {
         if (!h) issues.push({ code: 'MISSING_ATTENDANCE', employeeCode: g.employeeCode, message: `Enter attendance for ${site?.siteName || sid} in ${periodKey}.` });
         if (!rate) issues.push({ code: 'NO_SITE_COMPENSATION', employeeCode: g.employeeCode, message: `Configure the ${tierLabel(role)} for ${site?.siteName || sid} (${role === 'SUPERVISOR' ? 'site leader' : 'guard'}).` });
         return { siteId: sid, siteName: site?.siteName || sid, siteCode: site?.siteCode, role, isPrimary: !!a.isPrimary, compensationAmount: rate?.compensationAmount ?? null,
-          normalHours: h?.normalHours ?? 0, sundayHours: h?.sundayHours ?? 0, otHours: h?.otHours ?? 0, holidayHours: h?.holidayHours ?? 0, source: h?.source || 'MISSING' };
+          normalHours: h?.normalHours ?? 0, sundayHours: h?.sundayHours ?? 0, otHours: h?.otHours ?? 0, source: h?.source || 'MISSING' };
       });
       return { employeeId: id, employeeCode: g.employeeCode, guardName: [g.firstName, g.middleName, g.lastName].filter(Boolean).join(' '), sites };
     });
@@ -594,13 +594,13 @@ export class GuardPayrollRunService {
         const sites = [{ ...saved.primarySite, isPrimary: true }, ...saved.additionalSites.map((s) => ({ ...s, isPrimary: false }))];
         const normalHours = round2(sites.reduce((n, s) => n + s.normalHours, 0));
         const sundayHours = round2(sites.reduce((n, s) => n + s.sundayHours, 0));
-        const holidayHours = round2(sites.reduce((n, s) => n + s.holidayHours, 0));
-        const primaryHours = r.primarySite.normalHours + r.primarySite.sundayHours + r.primarySite.holidayHours;
+        const otHours = round2(sites.reduce((n, s) => n + (s.otHours || 0), 0));
+        const primaryHours = r.primarySite.normalHours + r.primarySite.sundayHours + (r.primarySite.otHours || 0);
         return { employeeId: r.employeeId.toString(), source: 'SNAPSHOT', sites,
-          normalHours, sundayHours, holidayHours, totalHours: round2(normalHours + sundayHours + holidayHours),
+          normalHours, sundayHours, otHours, totalHours: round2(normalHours + sundayHours + otHours),
           standardMonthlyHours: r.primarySite.standardMonthlyHours,
           percentageOfStandard: round2(primaryHours / r.primarySite.standardMonthlyHours * 100),
-          hasAttendance: normalHours + sundayHours + holidayHours > 0, suggestedAmount: null };
+          hasAttendance: normalHours + sundayHours + otHours > 0, suggestedAmount: null };
       }) };
 
     return { run, records, attendance, partial, skipped: run.problems };
@@ -1006,8 +1006,8 @@ export class GuardPayrollRunService {
           normalPay: record.primarySite.normalPay,
           sundayHours: record.primarySite.sundayHours,
           sundayPay: record.primarySite.sundayPay,
-          holidayHours: record.primarySite.holidayHours,
-          holidayPay: record.primarySite.holidayPay,
+
+
           transportPaid: record.primarySite.transportPaid,
         },
         additionalSites: saved.additionalSites.map((s) => ({

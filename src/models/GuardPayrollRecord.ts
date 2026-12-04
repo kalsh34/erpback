@@ -5,7 +5,7 @@ import mongoose, { Schema, Document } from 'mongoose';
  *
  * Every value used by the calculation is copied in here (site, primary /
  * additional status, compensation, transport %, OT rate, basic salary,
- * basic hourly rate, normal / Sunday / OT / holiday hours, site earnings, pension
+ * basic hourly rate, normal / Sunday / OT hours, site earnings, pension
  * base, taxable earnings, tax, deductions, net pay). Finalized payroll NEVER
  * changes when contracts, assignments, compensations or attendance change
  * later — the record is the historical evidence.
@@ -33,11 +33,10 @@ export interface IPrimarySiteSnapshot {
   basicSalary: number;
   basicHourlyRate: number;
   normalHours: number;
-  holidayHours: number;
+
   sundayHours: number;
   otHours: number;
   normalPay: number;
-  holidayPay: number;
   sundayPay: number;
   otPay: number;
   transportPaid: number;
@@ -54,7 +53,7 @@ export interface IAdditionalSiteSnapshot {
   compensationAmount: number;
   otRate: number;
   normalHours: number;
-  holidayHours: number;
+
   sundayHours: number;
   otHours: number;
   totalHours: number;
@@ -78,7 +77,7 @@ export interface IGuardPayrollRecord extends Document {
   additionalSites: IAdditionalSiteSnapshot[];
   /** Primary + all additional site earnings, before any deduction. */
   grossEarnings: number;
-  /** Primary normal + Sunday pay, subject to pension limits; holiday, transport and additional sites excluded. */
+  /** Primary normal + Sunday + OT pay, subject to pension limits; transport and additional sites excluded. */
   pensionBase: number;
   /** All sites, transport excluded; employee pension is deducted separately. */
   taxableEarnings: number;
@@ -132,11 +131,11 @@ const guardPayrollRecordSchema = new Schema<IGuardPayrollRecord>(
       basicSalary: { type: Number, required: true },
       basicHourlyRate: { type: Number, required: true },
       normalHours: { type: Number, default: 0 },
-      holidayHours: { type: Number, default: 0 },
+
       sundayHours: { type: Number, default: 0 },
       otHours: { type: Number, default: 0 },
       normalPay: { type: Number, default: 0 },
-      holidayPay: { type: Number, default: 0 },
+
       sundayPay: { type: Number, default: 0 },
       otPay: { type: Number, default: 0 },
       transportPaid: { type: Number, default: 0 },
@@ -152,7 +151,7 @@ const guardPayrollRecordSchema = new Schema<IGuardPayrollRecord>(
       compensationAmount: { type: Number, required: true },
       otRate: { type: Number, required: true },
       normalHours: { type: Number, default: 0 },
-      holidayHours: { type: Number, default: 0 },
+
       sundayHours: { type: Number, default: 0 },
       otHours: { type: Number, default: 0 },
       totalHours: { type: Number, default: 0 },

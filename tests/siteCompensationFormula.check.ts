@@ -91,9 +91,9 @@ async function main() {
   check('site without overrides resolves to pure global config', JSON.stringify(resolvedB) === JSON.stringify(GLOBAL));
 
   // 6. Engine honours per-site formula.
-  const siteCalc = computePrimarySite({ siteId: siteAId, compensationAmount: 8000, hours: { normalHours: 10, holidayHours: 0, sundayHours: 0, otHours: 0 }, formula: { standardMonthlyHours: 200, transportPercent: 25 } }, GLOBAL);
+  const siteCalc = computePrimarySite({ siteId: siteAId, compensationAmount: 8000, hours: { normalHours: 10, sundayHours: 0, otHours: 0 }, formula: { standardMonthlyHours: 200, transportPercent: 25 } }, GLOBAL);
   check('engine OT rate uses the per-site divisor (8000/200)', siteCalc.otRate === 40);
-  const defaultCalc = computePrimarySite({ siteId: siteBId, compensationAmount: 12000, hours: { normalHours: 10, holidayHours: 0, sundayHours: 0, otHours: 0 } }, GLOBAL);
+  const defaultCalc = computePrimarySite({ siteId: siteBId, compensationAmount: 12000, hours: { normalHours: 10, sundayHours: 0, otHours: 0 } }, GLOBAL);
   check('engine default divisor unchanged (12000/240)', defaultCalc.otRate === 50);
 
   // 7. Normal future-dated flow still retires the old row. The dates are

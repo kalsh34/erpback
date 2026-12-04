@@ -227,7 +227,7 @@ export class ModuleReportsService {
           siteCode: { $arrayElemAt: ['$site.siteCode', 0] },
           compensation: { $arrayElemAt: ['$comp.compensationAmount', 0] },
           normalHours: { $ifNull: [{ $arrayElemAt: ['$hours.normalHours', 0] }, null] },
-          holidayHours: { $ifNull: [{ $arrayElemAt: ['$hours.holidayHours', 0] }, null] },
+
           sundayHours: { $ifNull: [{ $arrayElemAt: ['$hours.sundayHours', 0] }, null] },
           fullName: {
             $trim: { input: { $concat: ['$firstName', ' ', { $ifNull: ['$middleName', ''] }, ' ', '$lastName'] } },
@@ -238,7 +238,7 @@ export class ModuleReportsService {
       {
         $project: {
           _id: 0, employeeCode: 1, fullName: 1, status: 1, siteName: 1, siteCode: 1,
-          compensation: 1, normalHours: 1, holidayHours: 1, sundayHours: 1, phone: 1,
+          compensation: 1, normalHours: 1, sundayHours: 1, phone: 1,
         },
       },
     ]);
@@ -254,7 +254,7 @@ export class ModuleReportsService {
       summary.month = q.month;
       summary.reportedHours = withHours.length;
       summary.totalNormalHours = r2(withHours.reduce((s, r) => s + (Number(r.normalHours) || 0), 0));
-      summary.totalHolidayHours = r2(withHours.reduce((s, r) => s + (Number(r.holidayHours) || 0), 0));
+
       summary.totalSundayHours = r2(withHours.reduce((s, r) => s + (Number(r.sundayHours) || 0), 0));
     }
     return { report: 'GUARDS', generatedAt: new Date(), filters: q as Record<string, unknown>, summary, rows };
@@ -279,7 +279,7 @@ export class ModuleReportsService {
       { $lookup: { from: 'sites', localField: 'siteId', foreignField: '_id', as: 's' } },
       {
         $project: {
-          _id: 0, date: 1, hoursWorked: 1, isHoliday: 1, status: 1, source: 1,
+          _id: 0, date: 1, hoursWorked: 1, status: 1, source: 1,
           guardCode: { $arrayElemAt: ['$g.employeeCode', 0] },
           guardName: {
             $trim: {
@@ -307,7 +307,7 @@ export class ModuleReportsService {
         activeRecords: active.length,
         voided: rows.filter((r) => r.status === 'VOID').length,
         totalHours: r2(active.reduce((s, r) => s + (Number(r.hoursWorked) || 0), 0)),
-        holidayHours: r2(active.filter((r) => r.isHoliday).reduce((s, r) => s + (Number(r.hoursWorked) || 0), 0)),
+
         avgHoursPerDay: active.length ? r2(active.reduce((s, r) => s + (Number(r.hoursWorked) || 0), 0) / active.length) : 0,
       },
       rows,

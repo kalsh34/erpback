@@ -7,8 +7,8 @@
  * Available inputs already in the system:
  *  • GuardAttendanceRecord — daily hours per guard per site (periodKey month)
  *  • GuardMonthlyHours — monthly total sheets, classified into:
- *      normalHours / sundayHours / otHours / holidayHours
- *    (Sunday and OT hours are paid at the site OT rate; holiday hours are not paid)
+ *      normalHours / sundayHours / otHours
+ *    (Sunday and OT hours are both paid at the site OT rate)
  *  • GuardMonthlyHoursService.getPayrollHours(year, month) —
  *    canonical feed: monthly sheets win, daily sums are the fallback
  *  • PrimarySiteAssignment (hourlyRate per guard+site)
@@ -27,7 +27,7 @@ export class GuardPayrollService {
       message: 'Guard payroll is being rebuilt with its own system. Calculation logic is pending definition.',
       inputs: [
         'GuardAttendanceRecord (daily hours per site)',
-        'GuardMonthlyHours (normal / holiday / sunday totals)',
+        'GuardMonthlyHours (normal / sunday / OT totals)',
         'PrimarySiteAssignment (hourly rates)',
       ],
     };

@@ -60,7 +60,7 @@ async function main() {
   const summary = await Attendance.getMonthlyTotals(2026, 10);
   for (const row of summary.rows) {
     const raw = feed.guards.find((g) => g.guardId === row.guard._id.toString());
-    check(`attendance summary ${row.guard.employeeCode}`, row.totalHours, raw ? r2(raw.totals.normalHours + raw.totals.sundayHours + raw.totals.holidayHours) : 0);
+    check(`attendance summary ${row.guard.employeeCode}`, row.totalHours, raw ? r2(raw.totals.normalHours + raw.totals.sundayHours + raw.totals.otHours) : 0);
   }
   // Isolated mid-month change fixture: split the current October rate into two sequential rows
   // (Oct 1-15 old amount, Oct 16- open new amount) in THIS audit copy only. The engine must refuse
@@ -106,7 +106,7 @@ async function main() {
     const p = record.primarySite;
     const feedRow = feed.guards.find((g) => g.guardId === record.employeeId.toString());
     const inputHours = feedRow?.sites.find((s) => s.siteId === p.siteId.toString());
-    check(`primary hours ${record.snapshot.employeeCode}`, [p.normalHours, p.sundayHours, p.holidayHours], [inputHours?.normalHours || 0, inputHours?.sundayHours || 0, inputHours?.holidayHours || 0]);
+    check(`primary hours ${record.snapshot.employeeCode}`, [p.normalHours, p.sundayHours, p.otHours], [inputHours?.normalHours || 0, inputHours?.sundayHours || 0, inputHours?.otHours || 0]);
     const ot = Math.round(p.compensationAmount / p.standardMonthlyHours * 10000) / 10000;
     const structural = r2(ot * p.sundayStructuralHours);
     const remaining = r2(p.compensationAmount - structural);
@@ -116,12 +116,12 @@ async function main() {
     const normalPay = r2(p.normalHours * hourly);
     const additional = r2(record.additionalSites.reduce((n, s) => {
       const ownOT = Math.round(s.compensationAmount / p.standardMonthlyHours * 10000) / 10000;
-      const expected = r2((s.normalHours + s.sundayHours + s.holidayHours) * ownOT);
+      const expected = r2((s.normalHours + s.sundayHours + (s.otHours || 0)) * ownOT);
       check(`own-site earnings ${record.snapshot.employeeCode}/${s.siteCode}`, s.siteEarnings, expected);
       return n + expected;
     }, 0));
-    const taxable = r2(normalPay + r2(p.sundayHours * ot) + r2(p.holidayHours * ot) + additional);
-    const gross = r2(taxable + (p.normalHours + p.sundayHours + p.holidayHours > 0 ? transport : 0));
+    const taxable = r2(normalPay + r2(p.sundayHours * ot) + r2((p.otHours || 0) * ot) + additional);
+    const gross = r2(taxable + (p.normalHours + p.sundayHours + (p.otHours || 0) > 0 ? transport : 0));
     const pensionablePay = r2(normalPay + r2(p.sundayHours * ot));
     const pensionBase = record.snapshot.pensionEnrolled && pensionablePay > 0
       ? r2(Math.min(Math.max(pensionablePay, pension.minPensionableSalary ?? 0), pension.maxPensionableSalary ?? Infinity)) : 0;
@@ -169,7 +169,7 @@ async function main() {
   const assignedToGuardIds = (await PrimarySiteAssignment.find({ guardId: guard.employeeId }).select('siteId')).map((a) => a.siteId.toString());
   const otherSite = await mongoose.connection.db!.collection('sites').findOne({ _id: { $nin: [guard.primarySite.siteId, ...assignedToGuardIds.map((id) => new mongoose.Types.ObjectId(id))] } }); assert.ok(otherSite);
   await GuardMonthlyHours.deleteMany({ guardId: guard.employeeId, siteId: otherSite._id, periodKey: period });
-  await GuardAttendanceRecord.create({ guardId: guard.employeeId, siteId: otherSite._id, date: '2026-10-04', periodKey: period, dayOfMonth: 4, hoursWorked: 8, isHoliday: false, status: 'ACTIVE', source: 'OPERATIONS_EDIT', recordedBy: userId, updatedBy: userId });
+  await GuardAttendanceRecord.create({ guardId: guard.employeeId, siteId: otherSite._id, date: '2026-10-04', periodKey: period, dayOfMonth: 4, hoursWorked: 8, status: 'ACTIVE', source: 'OPERATIONS_EDIT', recordedBy: userId, updatedBy: userId });
   const mixed = await Hours.getPayrollHours(2026, 10, guard.employeeId.toString());
   check('cross-site Sunday fallback retained', mixed.guards[0].sites.find((s) => s.siteId === otherSite._id.toString())?.sundayHours, 8);
   evidence.mixedAttendance = mixed;
@@ -296,10 +296,10 @@ async function main() {
   await historical.save();
   const historicalSite = historical.siteId.toString();
   const entries = await Attendance.saveEntry({ siteId: historicalSite, date: '2026-09-06', entry: { guardId: guard.employeeId.toString(), hoursWorked: 8 }, userId });
-  await Attendance.saveEntry({ siteId: historicalSite, date: '2026-09-07', entry: { guardId: guard.employeeId.toString(), hoursWorked: 8, isHoliday: true }, userId });
+  await Attendance.saveEntry({ siteId: historicalSite, date: '2026-09-07', entry: { guardId: guard.employeeId.toString(), hoursWorked: 8 }, userId });
   const edgeHours = await Hours.getPayrollHours(2026, 9, guard.employeeId.toString());
   check('ended historical assignment accepts valid dated attendance', entries.created, true);
-  check('daily Sunday and holiday classified separately', [edgeHours.guards[0].totals.sundayHours, edgeHours.guards[0].totals.holidayHours, edgeHours.guards[0].totals.normalHours], [8, 8, 0]);
+  check('daily Sunday and weekday hours classified separately', [edgeHours.guards[0].totals.sundayHours, edgeHours.guards[0].totals.normalHours], [8, 8]);
   await rejects('duplicate active attendance blocked by index', () => GuardAttendanceRecord.create({ ...entries.record.toObject(), _id: new mongoose.Types.ObjectId() }));
   await rejects('attendance outside historical interval rejected', () => Attendance.saveEntry({ siteId: historicalSite, date: '2026-10-10', entry: { guardId: guard.employeeId.toString(), hoursWorked: 8 }, userId }));
   // September cover for the edge-run sites (mirrors the September tax/pension
@@ -325,7 +325,7 @@ async function main() {
   const sundayBase = r2(8 * edgeRecord.primarySite.otRate);
   const expectedSundayBase = edgeRecord.snapshot.pensionEnrolled && sundayBase > 0
     ? r2(Math.min(Math.max(sundayBase, pension.minPensionableSalary ?? 0), pension.maxPensionableSalary ?? Infinity)) : 0;
-  check('Sunday-only pension base includes Sunday pay but excludes holiday pay', edgeRecord.pensionBase, expectedSundayBase);
+  check('Sunday-only pension base includes Sunday pay', edgeRecord.pensionBase, expectedSundayBase);
   await Contract.updateMany({ employeeId: guard.employeeId }, { $set: { pensionEnrolled: false } });
   const optOut = await Payroll.calculate(edgePeriod, userId);
   check('pension opt-out has zero employee/employer contributions', optOut.records.filter((r) => r.employeeId.toString() === guard.employeeId.toString()).every((r) => r.employeePension === 0 && r.employerPension === 0), true);

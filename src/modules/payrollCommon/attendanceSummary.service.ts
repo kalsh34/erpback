@@ -46,7 +46,7 @@ export interface GuardAttendanceSummary {
   employeeId: string;
   source: 'MONTHLY' | 'DAILY' | 'NONE';
   normalHours: number;
-  holidayHours: number;
+
   sundayHours: number;
   otHours: number;
   totalHours: number;
@@ -155,10 +155,10 @@ export class AttendanceSummaryService {
       const prior = priorByGuard.get(guardId);
       const std = prior?.std || 240;
       const normalHours = round2(hours?.totals.normalHours || 0);
-      const holidayHours = round2(hours?.totals.holidayHours || 0);
+
       const sundayHours = round2(hours?.totals.sundayHours || 0);
       const otHours = round2(hours?.totals.otHours || 0);
-      const totalHours = round2(normalHours + holidayHours + sundayHours + otHours);
+      const totalHours = round2(normalHours + sundayHours + otHours);
       const source: 'MONTHLY' | 'DAILY' | 'NONE' = hours?.source || 'NONE';
 
       const shortfall = Math.max(0, std - totalHours);
@@ -170,7 +170,7 @@ export class AttendanceSummaryService {
         employeeId: guardId,
         source,
         normalHours,
-        holidayHours,
+
         sundayHours,
         otHours,
         totalHours,
