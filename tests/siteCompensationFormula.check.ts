@@ -224,6 +224,45 @@ async function main() {
   const allowed = await updateTx(String(guarded._id), { compensationAmount: 6500, userId });
   check('an editable run does not freeze the rate', allowed.compensationAmount === 6500);
 
+  // 8. MANUAL pricing — the payroll officer enters the three prices and the
+  //    monthly compensation becomes a calculated reference.
+  const manualSite = await Site.create({ siteName: `Manual Site E ${stamp}`, siteCode: `FSE${stamp}`, location: 'Addis Ababa', siteType: SiteType.COMMERCIAL, status: SiteStatus.ACTIVE, radiusMeters: 100, agreedManpower: 1, actualManpower: 1 });
+  const manualSiteId = String(manualSite._id);
+  const manual = await createTx({
+    siteId: manualSiteId,
+    rateMode: 'MANUAL',
+    rates: { basicHourlyRate: 26.5, otRate: 32, transportAmount: 800 },
+    compensationAmount: 50000, // deliberately wrong — must be ignored
+    effectiveFrom: today,
+    userId,
+  });
+  check('manual row stores the entered prices', manual.rateMode === 'MANUAL'
+    && manual.rates?.basicHourlyRate === 26.5
+    && manual.rates?.otRate === 32
+    && manual.rates?.transportAmount === 800);
+  check('manual row derives the monthly value (26.5×208 + 800 + 32×32)', manual.compensationAmount === 7336, String(manual.compensationAmount));
+
+  const manualCalc = computePrimarySite({
+    siteId: manualSiteId,
+    compensationAmount: manual.compensationAmount,
+    rateMode: 'MANUAL',
+    rates: manual.rates,
+    hours: { normalHours: 200, sundayHours: 24, otHours: 0 },
+  }, GLOBAL);
+  check('engine pays the entered rates (normal 5300 · Sunday 768 · transport 800)', manualCalc.normalPay === 5300 && manualCalc.sundayPay === 768 && manualCalc.transportPaid === 800);
+
+  // Every price is required — a half-entered rate card is refused, not guessed.
+  let partialMessage = '';
+  try {
+    await createTx({ siteId: manualSiteId, rateMode: 'MANUAL', rates: { basicHourlyRate: 20 } as any, effectiveFrom: today, userId });
+  } catch (e: any) { partialMessage = e?.message || ''; }
+  check('partial entered rates are rejected', /OT rate/.test(partialMessage), partialMessage);
+
+  // Switching back to FORMULA clears the entered prices.
+  const backToFormula = await createTx({ siteId: manualSiteId, rateMode: 'FORMULA', compensationAmount: 9000, effectiveFrom: today, userId });
+  check('switching back to FORMULA clears the entered prices', backToFormula.rateMode === 'FORMULA' && !backToFormula.rates);
+  check('switching back to FORMULA keeps the supplied amount', backToFormula.compensationAmount === 9000);
+
   await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
   console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);

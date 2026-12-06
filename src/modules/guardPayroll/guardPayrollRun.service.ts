@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { createHash } from 'node:crypto';
-import { GuardSiteCompensation, ISiteFormulaOverride, CompensationRole, DEFAULT_COMPENSATION_ROLE } from '../../models/GuardSiteCompensation';
+import { GuardSiteCompensation, ISiteFormulaOverride, ISiteDirectRates, CompensationRole, RateMode, DEFAULT_COMPENSATION_ROLE } from '../../models/GuardSiteCompensation';
 import { EmployeeDeduction } from '../../models/EmployeeDeduction';
 import { resolveMonthlyPrimary } from './assignmentTimeline';
 import { payrollTransaction } from './payrollTransaction';
@@ -13,7 +13,7 @@ import { PrimarySiteAssignment } from '../../models/PrimarySiteAssignment';
 import { User } from '../../models/User';
 import { GuardMonthlyHoursService } from '../hr/guardAttendance/monthlyHours.service';
 import { GuardPayrollConfigService } from './guardPayrollConfig.service';
-import { SiteCompensationService, compensationKey, normalizeCompensationRole, tierLabel } from './siteCompensation.service';
+import { SiteCompensationService, compensationKey, normalizeCompensationRole, normalizeRateMode, tierLabel } from './siteCompensation.service';
 import { GuardPayrollLockService } from './guardPayrollLock.service';
 import { computeGuardPayroll, round2, SiteHoursBuckets } from './guardPayrollEngine';
 import { StatutoryService } from '../payrollCommon/statutory.service';
@@ -256,7 +256,7 @@ export class GuardPayrollRunService {
       const additionalRoleBySite = new Map<string, CompensationRole>(
         additionalAssignments.map((a) => [((a.siteId as any)?._id || a.siteId).toString(), normalizeCompensationRole(a.role)])
       );
-      const additionalSites: { siteId: string; role: CompensationRole; compensationAmount: number; formula?: ISiteFormulaOverride; hours: SiteHoursBuckets }[] = [];
+      const additionalSites: { siteId: string; role: CompensationRole; compensationAmount: number; formula?: ISiteFormulaOverride; rateMode?: RateMode; rates?: ISiteDirectRates | null; hours: SiteHoursBuckets }[] = [];
       const warnings2: IGuardPayrollRun['problems'] = [];
 
       let missingCompForAdditional = false;
@@ -307,6 +307,8 @@ export class GuardPayrollRunService {
           role: entryRole,
           compensationAmount: comp.compensationAmount,
           formula: comp.formula,
+          rateMode: normalizeRateMode(comp.rateMode),
+          rates: (comp.rates as ISiteDirectRates | null) ?? null,
           hours,
         });
       }
@@ -330,7 +332,15 @@ export class GuardPayrollRunService {
       const deductions = deductionsMap.get(guardKey) || [];
 
       const result = computeGuardPayroll({
-        primary: { siteId: primarySiteId, compensationAmount: primaryCompensation.compensationAmount, formula: primaryCompensation.formula, hours: hoursForSite(primarySiteId) },
+        primary: {
+          siteId: primarySiteId,
+          compensationAmount: primaryCompensation.compensationAmount,
+          formula: primaryCompensation.formula,
+          // MANUAL: the entered prices price the hours; the amount is a reference.
+          rateMode: normalizeRateMode(primaryCompensation.rateMode),
+          rates: (primaryCompensation.rates as ISiteDirectRates | null) ?? null,
+          hours: hoursForSite(primarySiteId),
+        },
         additionalSites,
         config,
         pensionEnrolled: contract?.pensionEnrolled ?? false,

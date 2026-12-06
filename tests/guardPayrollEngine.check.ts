@@ -262,5 +262,51 @@ const leaderNoTransport = tierCase(9000, { transportPercent: 0 });
 check('Per-tier transport override pays no transport', leaderNoTransport.primary.transportPaid, 0);
 check('Per-tier transport override leaves basic salary at remaining', leaderNoTransport.primary.basicSalary, 7800);
 
+// ─────────────────────────────────────────────────────────────────────
+// ENTERED RATES (MANUAL) — the payroll officer types the three prices and the
+// engine uses them as given; the agreed amount must NOT drive anything.
+//   normal 26.50/h, OT 32.00/h, transport 800/month
+//   monthly value = 26.50×208 + 800 + 32×32 = 5,512 + 800 + 1,024 = 7,336
+section('Entered rates: normal 26.50 / OT 32 / transport 800');
+const manual = computePrimarySite(
+  {
+    siteId: 'siteA',
+    compensationAmount: 12000, // deliberately unrelated — must be ignored
+    rateMode: 'MANUAL',
+    rates: { basicHourlyRate: 26.5, otRate: 32, transportAmount: 800 },
+    hours: { normalHours: 200, sundayHours: 24, otHours: 0 },
+  },
+  CONFIG
+);
+check('MANUAL keeps the mode on the snapshot', manual.rateMode, 'MANUAL');
+check('OT rate is the entered 32, not 12000/240', manual.otRate, 32);
+check('Basic hourly is the entered 26.50', manual.basicHourlyRate, 26.5);
+check('Normal pay (200 × 26.50)', manual.normalPay, 5300);
+check('Sunday pay (24 × 32)', manual.sundayPay, 768);
+check('Transport is the entered 800', manual.transportPaid, 800);
+check('Site earnings (5300 + 768 + 800)', manual.siteEarnings, 6868);
+check('Monthly value reference (26.50×208 + 800 + 32×32)', manual.compensationAmount, 7336);
+check('Basic salary reference (26.50×208)', manual.basicSalary, 5512);
+check('Remaining reference (5512 + 800)', manual.remaining, 6312);
+
+const manualIdle = computePrimarySite(
+  { siteId: 'siteA', compensationAmount: 12000, rateMode: 'MANUAL', rates: { basicHourlyRate: 26.5, otRate: 32, transportAmount: 800 }, hours: { normalHours: 0, sundayHours: 0, otHours: 0 } },
+  CONFIG
+);
+check('Entered transport still follows attendance (no hours → 0)', manualIdle.transportPaid, 0);
+
+// An extra site is still paid hours × that site's OT rate — now the typed one.
+const manualExtra = computeGuardPayroll({
+  primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 200, sundayHours: 24, otHours: 0 } },
+  additionalSites: [{ siteId: 'siteB', compensationAmount: 9000, rateMode: 'MANUAL', rates: { basicHourlyRate: 20, otRate: 30, transportAmount: 0 }, hours: { normalHours: 20, sundayHours: 0, otHours: 0 } }],
+  config: CONFIG,
+  pensionEnrolled: false,
+  pension: null,
+  taxBrackets: [],
+  deductions: [],
+});
+check('Additional site uses the entered OT rate (30, not 9000/240)', manualExtra.additionalSites[0].otRate, 30);
+check('Additional site earnings (20 × 30)', manualExtra.additionalSites[0].siteEarnings, 600);
+
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

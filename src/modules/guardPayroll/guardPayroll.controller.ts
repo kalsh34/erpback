@@ -70,9 +70,11 @@ export class GuardPayrollController {
   /** Correct an existing rate row in place (amount, date, notes, formula). */
   static async updateCompensation(req: Request, res: Response, next: NextFunction) {
     try {
-      const { compensationAmount, effectiveFrom, notes, formula, reason } = req.body || {};
+      const { compensationAmount, rateMode, rates, effectiveFrom, notes, formula, reason } = req.body || {};
       const doc = await SiteCompensationService.update(req.params.id, {
         compensationAmount,
+        rateMode,
+        rates,
         effectiveFrom,
         notes,
         formula,

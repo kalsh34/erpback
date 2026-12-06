@@ -6,6 +6,27 @@ export const COMPENSATION_ROLES: CompensationRole[] = ['GUARD', 'SUPERVISOR'];
 export const DEFAULT_COMPENSATION_ROLE: CompensationRole = 'GUARD';
 
 /**
+ * How this post's prices are established.
+ *   FORMULA — every rate is derived from compensationAmount (the original rule).
+ *   MANUAL  — the payroll officer types the normal hour rate, the OT rate and
+ *             the transport amount; they are used exactly as entered and the
+ *             monthly compensation becomes a calculated reference figure.
+ */
+export type RateMode = 'FORMULA' | 'MANUAL';
+export const RATE_MODES: RateMode[] = ['FORMULA', 'MANUAL'];
+export const DEFAULT_RATE_MODE: RateMode = 'FORMULA';
+
+/** Prices entered directly by the payroll officer. Only read when rateMode is MANUAL. */
+export interface ISiteDirectRates {
+  /** ETB per normal hour (basic hourly rate). */
+  basicHourlyRate: number;
+  /** ETB per Sunday/OT hour. */
+  otRate: number;
+  /** ETB per month, paid once when the guard has primary-site attendance. */
+  transportAmount: number;
+}
+
+/**
  * GUARD SITE COMPENSATION — the agreed monthly compensation a site pays for a
  * POST (normal guard vs site leader/supervisor). Site-level and effective-dated
  * so historical payroll stays accurate when rates change.
@@ -46,6 +67,14 @@ export interface IGuardSiteCompensation extends Document {
   /** Which post this amount prices; rows written before tiers existed are GUARD. */
   role: CompensationRole;
   compensationAmount: number;
+  /**
+   * How this post's prices are established. FORMULA (default) derives every rate
+   * from compensationAmount; MANUAL uses `rates` exactly as entered, and
+   * compensationAmount becomes a calculated monthly reference.
+   */
+  rateMode: RateMode;
+  /** Prices typed by the payroll officer — only used when rateMode is MANUAL. */
+  rates?: ISiteDirectRates | null;
   /** Optional per-row formula (divisors / transport %). Missing values fall back to global config. */
   formula?: ISiteFormulaOverride;
   effectiveFrom: Date;
@@ -61,6 +90,10 @@ export interface IGuardSiteCompensation extends Document {
     newAmount: number;
     previousFormula?: ISiteFormulaOverride | null;
     newFormula?: ISiteFormulaOverride | null;
+    previousRates?: ISiteDirectRates | null;
+    newRates?: ISiteDirectRates | null;
+    previousRateMode?: RateMode | null;
+    newRateMode?: RateMode | null;
     /** Set when the effective date itself was corrected, so the move stays traceable. */
     previousEffectiveFrom?: Date | null;
     newEffectiveFrom?: Date | null;
@@ -85,6 +118,15 @@ const guardSiteCompensationSchema = new Schema<IGuardSiteCompensation>(
         message: 'Compensation supports at most 2 decimal places',
       },
     },
+    rateMode: { type: String, enum: RATE_MODES, default: DEFAULT_RATE_MODE, required: true },
+    rates: {
+      type: {
+        basicHourlyRate: { type: Number, min: 0 },
+        otRate: { type: Number, min: 0 },
+        transportAmount: { type: Number, min: 0 },
+      },
+      default: null,
+    },
     effectiveFrom: { type: Date, required: true },
     effectiveTo: { type: Date, default: null },
     isCurrent: { type: Boolean, default: true },
@@ -105,6 +147,10 @@ const guardSiteCompensationSchema = new Schema<IGuardSiteCompensation>(
       newAmount: { type: Number, required: true },
       previousFormula: { type: Schema.Types.Mixed, default: null },
       newFormula: { type: Schema.Types.Mixed, default: null },
+      previousRates: { type: Schema.Types.Mixed, default: null },
+      newRates: { type: Schema.Types.Mixed, default: null },
+      previousRateMode: { type: String, enum: RATE_MODES, default: null },
+      newRateMode: { type: String, enum: RATE_MODES, default: null },
       previousEffectiveFrom: { type: Date, default: null },
       newEffectiveFrom: { type: Date, default: null },
       reason: { type: String, trim: true },

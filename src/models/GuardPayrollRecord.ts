@@ -22,6 +22,10 @@ export interface IPrimarySiteSnapshot {
   taxCenter?: string;
   pensionCenter?: string;
   compensationAmount: number;
+  /** How this record was priced: derived from the amount, or entered directly. */
+  rateMode?: 'FORMULA' | 'MANUAL';
+  /** Prices the payroll officer entered (MANUAL mode) — kept for the audit trail. */
+  rates?: { basicHourlyRate: number; otRate: number; transportAmount: number } | null;
   transportPercent: number;
   standardMonthlyHours: number;
   sundayStructuralHours: number;
@@ -120,6 +124,15 @@ const guardPayrollRecordSchema = new Schema<IGuardPayrollRecord>(
       taxCenter: { type: String },
       pensionCenter: { type: String },
       compensationAmount: { type: Number, required: true },
+      rateMode: { type: String, enum: ['FORMULA', 'MANUAL'], default: 'FORMULA' },
+      rates: {
+        type: {
+          basicHourlyRate: { type: Number },
+          otRate: { type: Number },
+          transportAmount: { type: Number },
+        },
+        default: null,
+      },
       transportPercent: { type: Number, required: true },
       standardMonthlyHours: { type: Number, required: true },
       sundayStructuralHours: { type: Number, required: true },

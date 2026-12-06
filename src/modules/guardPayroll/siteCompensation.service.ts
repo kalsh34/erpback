@@ -4,9 +4,13 @@ import {
   GuardSiteCompensation,
   IGuardSiteCompensation,
   ISiteFormulaOverride,
+  ISiteDirectRates,
   CompensationRole,
+  RateMode,
   COMPENSATION_ROLES,
   DEFAULT_COMPENSATION_ROLE,
+  RATE_MODES,
+  DEFAULT_RATE_MODE,
 } from '../../models/GuardSiteCompensation';
 import { GuardPayrollConfigService } from './guardPayrollConfig.service';
 import { GuardPayrollRecord } from '../../models/GuardPayrollRecord';
@@ -16,6 +20,9 @@ import { ApiError } from '../../common/ApiError';
 import { PayrollRecordStatus } from '../../types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const round4 = (n: number) => Math.round(n * 10000) / 10000;
 
 /**
  * Runs still in these states can be recalculated, so a rate correction is still
@@ -32,6 +39,40 @@ export const normalizeCompensationRole = (role?: string | null): CompensationRol
   if (role === undefined || role === null || role === '') return DEFAULT_COMPENSATION_ROLE;
   if ((COMPENSATION_ROLES as string[]).includes(role)) return role as CompensationRole;
   throw ApiError.badRequest(`Unknown compensation role "${role}" — expected ${COMPENSATION_ROLES.join(' or ')}`);
+};
+
+/** Rows written before rate modes existed price from the agreed amount. */
+export const normalizeRateMode = (mode?: string | null): RateMode => {
+  if (mode === undefined || mode === null || mode === '') return DEFAULT_RATE_MODE;
+  if ((RATE_MODES as string[]).includes(mode)) return mode as RateMode;
+  throw ApiError.badRequest(`Unknown rate mode "${mode}" — expected ${RATE_MODES.join(' or ')}`);
+};
+
+/**
+ * Prices entered directly. All three are required: a half-entered rate card
+ * would silently fall back to formula maths the payroll officer did not choose.
+ */
+function normalizeDirectRates(rates?: ISiteDirectRates | null): ISiteDirectRates {
+  if (!rates) {
+    throw ApiError.badRequest('Entered rates need a normal hour rate, an OT rate and a transport amount');
+  }
+  const read = (key: keyof ISiteDirectRates, label: string, allowZero: boolean): number => {
+    const raw = (rates as any)[key];
+    if (raw === undefined || raw === null || raw === '') {
+      throw ApiError.badRequest(`Entered rates need ${label}`);
+    }
+    const value = Number(raw);
+    if (!Number.isFinite(value)) throw ApiError.badRequest(`${label} must be a number`);
+    if (allowZero ? value < 0 : value <= 0) {
+      throw ApiError.badRequest(`${label} must be ${allowZero ? 'zero or greater' : 'greater than 0'}`);
+    }
+    return value;
+  };
+  return {
+    basicHourlyRate: round4(read('basicHourlyRate', 'a normal hour rate', false)),
+    otRate: round4(read('otRate', 'an OT rate', false)),
+    transportAmount: round2(read('transportAmount', 'a transport amount', true)),
+  };
 };
 
 /** Human label used in payroll blockers and readiness rows. */
@@ -78,6 +119,21 @@ export class SiteCompensationService {
     return result;
   }
 
+  /**
+   * What a manually entered rate card is worth per month, so FORMULA consumers
+   * (record snapshots, site reports, run totals) keep one figure:
+   *   normal rate × basic hourly divisor + transport + OT rate × structural hours
+   */
+  static async monthlyValueForRates(rates: ISiteDirectRates, formula?: ISiteFormulaOverride | null): Promise<number> {
+    const global = await GuardPayrollConfigService.getNumbers();
+    const divisors = { ...global, ...(formula || {}) };
+    return round2(
+      rates.basicHourlyRate * divisors.basicHourlyDivisor +
+        rates.transportAmount +
+        rates.otRate * divisors.sundayStructuralHours
+    );
+  }
+
   /** Full history for one site (newest first), formula values resolved. */
   static async listForSite(siteId: string) {
     const rows = await GuardSiteCompensation.find({ siteId }).sort({ effectiveFrom: -1 });
@@ -115,26 +171,34 @@ export class SiteCompensationService {
    * row of that same tier is closed the day before the new row starts — history
    * is never overwritten, and the other tier is untouched.
    */
-  static async create(input: { siteId: string; role?: string | null; compensationAmount: number; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
+  static async create(input: { siteId: string; role?: string | null; compensationAmount?: number; rateMode?: string | null; rates?: ISiteDirectRates | null; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
     return payrollTransaction(async () => {
       await Site.updateOne({ _id: input.siteId }, { $inc: { __v: 1 } });
       return this.createTransactional(input);
     });
   }
-  private static async createTransactional(input: { siteId: string; role?: string | null; compensationAmount: number; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
+  private static async createTransactional(input: { siteId: string; role?: string | null; compensationAmount?: number; rateMode?: string | null; rates?: ISiteDirectRates | null; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
     if (!input.siteId) throw ApiError.badRequest('siteId is required');
-    if (typeof input.compensationAmount !== 'number' || !Number.isFinite(input.compensationAmount) || input.compensationAmount <= 0) {
-      throw ApiError.badRequest('compensationAmount must be greater than 0');
-    }
     if (!input.effectiveFrom) throw ApiError.badRequest('effectiveFrom is required');
     const effectiveFrom = new Date(input.effectiveFrom);
     if (isNaN(effectiveFrom.getTime())) throw ApiError.badRequest('effectiveFrom is not a valid date');
     const role = normalizeCompensationRole(input.role);
+    const rateMode = normalizeRateMode(input.rateMode);
+    const rates = rateMode === 'MANUAL' ? normalizeDirectRates(input.rates) : null;
 
     const site = await Site.findById(input.siteId);
     if (!site) throw ApiError.notFound('Site not found');
 
     const current = await GuardSiteCompensation.findOne({ siteId: input.siteId, role, isCurrent: true });
+
+    // The monthly figure: the entered amount (FORMULA), or the monthly value of
+    // the entered prices (MANUAL) so every snapshot still carries one number.
+    const amount = rates
+      ? await this.monthlyValueForRates(
+          rates,
+          input.formula !== undefined ? (input.formula as ISiteFormulaOverride | null) : ((current?.formula as ISiteFormulaOverride | null) ?? null)
+        )
+      : requireAmount(input.compensationAmount);
 
     // Self-heal on every write: a site may hold exactly ONE current rate per
     // role. If stray legacy/raced rows are also flagged current for this tier,
@@ -154,19 +218,29 @@ export class SiteCompensationService {
     // "later compensation" rule does not apply — amend the current row itself
     // and keep an audit trail, instead of erroring on every repeated edit.
     if (current && ymd(current.effectiveFrom) === ymd(effectiveFrom)) {
-      if (current.compensationAmount === Math.round(input.compensationAmount * 100) / 100 && !hasFormulaDelta(current.formula, input.formula)) {
-        return current; // No effective change — idempotent retry.
-      }
+      const currentMode = normalizeRateMode(current.rateMode);
+      const unchanged =
+        current.compensationAmount === amount &&
+        currentMode === rateMode &&
+        ratesKey(current.rates) === ratesKey(rates) &&
+        !hasFormulaDelta(current.formula, input.formula);
+      if (unchanged) return current; // No effective change — idempotent retry.
       current.changeHistory.push({
         previousAmount: current.compensationAmount,
-        newAmount: Math.round(input.compensationAmount * 100) / 100,
+        newAmount: amount,
         previousFormula: (current.formula as any) || null,
-        newFormula: (input.formula as any) || null,
+        newFormula: input.formula !== undefined ? ((input.formula as any) || null) : ((current.formula as any) || null),
+        previousRates: (current.rates as any) || null,
+        newRates: (rates as any) || null,
+        previousRateMode: currentMode,
+        newRateMode: rateMode,
         reason: input.reason || input.notes,
         changedBy: input.userId as any,
         changedAt: new Date(),
       });
-      current.compensationAmount = Math.round(input.compensationAmount * 100) / 100;
+      current.compensationAmount = amount;
+      current.rateMode = rateMode;
+      current.rates = rates as any;
       if (input.formula !== undefined) current.formula = Object.keys(normalizeFormula(input.formula)).length ? normalizeFormula(input.formula) as any : null;
       if (input.notes !== undefined) current.notes = input.notes;
       current.updatedBy = input.userId as any;
@@ -194,7 +268,9 @@ export class SiteCompensationService {
     return GuardSiteCompensation.create({
       siteId: input.siteId,
       role,
-      compensationAmount: Math.round(input.compensationAmount * 100) / 100,
+      compensationAmount: amount,
+      rateMode,
+      rates: rates as any,
       effectiveFrom,
       effectiveTo: null,
       isCurrent: true,
@@ -218,6 +294,8 @@ export class SiteCompensationService {
     id: string,
     input: {
       compensationAmount?: number;
+      rateMode?: string | null;
+      rates?: ISiteDirectRates | null;
       effectiveFrom?: string;
       notes?: string;
       formula?: ISiteFormulaOverride | null;
@@ -232,6 +310,8 @@ export class SiteCompensationService {
     id: string,
     input: {
       compensationAmount?: number;
+      rateMode?: string | null;
+      rates?: ISiteDirectRates | null;
       effectiveFrom?: string;
       notes?: string;
       formula?: ISiteFormulaOverride | null;
@@ -242,19 +322,21 @@ export class SiteCompensationService {
     const row = await GuardSiteCompensation.findById(id);
     if (!row) throw ApiError.notFound('Compensation row not found');
     const role = normalizeCompensationRole(row.role);
+    const currentMode = normalizeRateMode(row.rateMode);
+
+    // ── Rate mode + entered prices ──
+    // Fields the caller did not send keep their stored value; switching to
+    // FORMULA clears the entered prices so no stale rate is left behind.
+    const rateMode = input.rateMode !== undefined ? normalizeRateMode(input.rateMode) : currentMode;
+    const rates: ISiteDirectRates | null =
+      rateMode === 'MANUAL'
+        ? input.rates !== undefined
+          ? normalizeDirectRates(input.rates)
+          : normalizeDirectRates(row.rates as ISiteDirectRates | null)
+        : null;
 
     // ── Only the supplied fields change; validate what is there ──
     let amount = row.compensationAmount;
-    if (input.compensationAmount !== undefined) {
-      if (
-        typeof input.compensationAmount !== 'number' ||
-        !Number.isFinite(input.compensationAmount) ||
-        input.compensationAmount <= 0
-      ) {
-        throw ApiError.badRequest('compensationAmount must be greater than 0');
-      }
-      amount = Math.round(input.compensationAmount * 100) / 100;
-    }
 
     let newFrom = row.effectiveFrom;
     if (input.effectiveFrom) {
@@ -273,6 +355,16 @@ export class SiteCompensationService {
           ? normalizedIncoming
           : null;
     const formulaChanged = input.formula !== undefined && formulaKey(nextFormula) !== formulaKey(row.formula);
+
+    // MANUAL rows always take their monthly figure from the entered prices (and
+    // the divisors in force) so the two can never disagree.
+    if (rateMode === 'MANUAL') {
+      amount = await this.monthlyValueForRates(rates!, nextFormula);
+    } else if (input.compensationAmount !== undefined) {
+      amount = requireAmount(input.compensationAmount);
+    }
+    const rateModeChanged = rateMode !== currentMode;
+    const ratesChanged = rateMode === 'MANUAL' && ratesKey(rates) !== ratesKey(row.rates);
 
     // ── Neighbours in this tier: a corrected date must stay between them ──
     const tier = await GuardSiteCompensation.find({ siteId: row.siteId, role }).sort({ effectiveFrom: 1, createdAt: 1 });
@@ -310,13 +402,24 @@ export class SiteCompensationService {
     if (frozen.length) throw ApiError.badRequest(lockedPeriodMessage(tierLabel(role), frozen));
 
     // ── Idempotent: an untouched form (or a retry) changes nothing ──
-    if (!dateChanged && amount === row.compensationAmount && notes === row.notes && !formulaChanged) return row;
+    if (
+      !dateChanged &&
+      amount === row.compensationAmount &&
+      notes === row.notes &&
+      !formulaChanged &&
+      !rateModeChanged &&
+      !ratesChanged
+    ) return row;
 
     row.changeHistory.push({
       previousAmount: row.compensationAmount,
       newAmount: amount,
       previousFormula: (row.formula as any) || null,
       newFormula: (nextFormula as any) || null,
+      previousRates: (row.rates as any) || null,
+      newRates: (rates as any) || null,
+      previousRateMode: currentMode,
+      newRateMode: rateMode,
       previousEffectiveFrom: row.effectiveFrom,
       newEffectiveFrom: newFrom,
       reason: input.reason || input.notes,
@@ -324,6 +427,8 @@ export class SiteCompensationService {
       changedAt: new Date(),
     });
     row.compensationAmount = amount;
+    row.rateMode = rateMode;
+    row.rates = rates as any;
     row.effectiveFrom = newFrom;
     row.effectiveTo = newTo;
     if (input.formula !== undefined) row.formula = nextFormula as any;
@@ -507,6 +612,23 @@ function normalizeFormula(f?: ISiteFormulaOverride | null): ISiteFormulaOverride
     out[key] = value;
   }
   return out;
+}
+
+/** Comparable form of the entered prices. */
+function ratesKey(r?: ISiteDirectRates | null): string {
+  return JSON.stringify({
+    basicHourlyRate: r?.basicHourlyRate ?? null,
+    otRate: r?.otRate ?? null,
+    transportAmount: r?.transportAmount ?? null,
+  });
+}
+
+/** A FORMULA row still needs the agreed amount that everything derives from. */
+function requireAmount(amount?: number): number {
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
+    throw ApiError.badRequest('compensationAmount must be greater than 0');
+  }
+  return round2(amount);
 }
 
 function ymKey(d: Date): string {

@@ -52,12 +52,25 @@ export interface SiteHoursBuckets {
   sundayHours: number;
 }
 
+/** How a post's prices are established: derived from the agreed amount, or entered. */
+export type SiteRateMode = 'FORMULA' | 'MANUAL';
+
+/** Prices the payroll officer typed for a post (MANUAL mode). */
+export interface SiteDirectRates {
+  basicHourlyRate: number;
+  otRate: number;
+  transportAmount: number;
+}
+
 export interface EngineSiteInput {
   siteId: string;
   compensationAmount: number;
   hours: SiteHoursBuckets;
   /** Optional per-site formula overrides (fall back to the global config values). */
   formula?: Partial<PayrollConfigNumbers>;
+  /** MANUAL pricing: `rates` are used exactly as entered, not derived. */
+  rateMode?: SiteRateMode;
+  rates?: SiteDirectRates | null;
 }
 
 export interface EngineDeductionInput {
@@ -82,6 +95,9 @@ export interface EngineTaxLine {
 
 export interface PrimarySiteCalculation extends SiteHoursBuckets {
   compensationAmount: number;
+  /** How this site was priced; MANUAL keeps the entered rates on the snapshot. */
+  rateMode: SiteRateMode;
+  rates?: SiteDirectRates | null;
   transportPercent: number;
   /** Formula numbers actually used for this site (global or per-site overrides). */
   standardMonthlyHours: number;
@@ -126,10 +142,10 @@ export interface EngineOutput {
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 export const round4 = (n: number) => Math.round(n * 10000) / 10000;
 
-/** One primary site's compensation decomposition — rates derive ONLY from the compensation amount.
+/** One primary site's pay. FORMULA derives every rate from the agreed amount;
+ *  MANUAL uses the prices the payroll officer entered, exactly as typed.
  *  A per-site formula (input.formula) overrides the global config for this site. */
 export function computePrimarySite(input: EngineSiteInput, config: PayrollConfigNumbers): PrimarySiteCalculation {
-  const { compensationAmount } = input;
   const cfg: PayrollConfigNumbers = { ...config, ...(input.formula || {}) };
   const hours = {
     normalHours: input.hours.normalHours || 0,
@@ -138,12 +154,35 @@ export function computePrimarySite(input: EngineSiteInput, config: PayrollConfig
     otHours: input.hours.otHours || 0,
   };
 
-  const otRate = round4(compensationAmount / cfg.standardMonthlyHours);
-  const sundayStructuralAllocation = round2(otRate * cfg.sundayStructuralHours);
-  const remaining = round2(compensationAmount - sundayStructuralAllocation);
-  const transportFull = round2((remaining * cfg.transportPercent) / 100);
-  const basicSalary = round2(remaining - transportFull);
-  const basicHourlyRate = round4(basicSalary / cfg.basicHourlyDivisor);
+  const manualRates = input.rateMode === 'MANUAL' && input.rates ? input.rates : null;
+
+  let compensationAmount: number;
+  let otRate: number;
+  let sundayStructuralAllocation: number;
+  let remaining: number;
+  let transportFull: number;
+  let basicSalary: number;
+  let basicHourlyRate: number;
+
+  if (manualRates) {
+    // Entered prices win. The structural/remaining/basic figures are rebuilt
+    // from them only so screens and snapshots keep the monthly view.
+    otRate = round4(manualRates.otRate);
+    basicHourlyRate = round4(manualRates.basicHourlyRate);
+    transportFull = round2(manualRates.transportAmount);
+    sundayStructuralAllocation = round2(otRate * cfg.sundayStructuralHours);
+    basicSalary = round2(basicHourlyRate * cfg.basicHourlyDivisor);
+    remaining = round2(basicSalary + transportFull);
+    compensationAmount = round2(remaining + sundayStructuralAllocation);
+  } else {
+    compensationAmount = input.compensationAmount;
+    otRate = round4(compensationAmount / cfg.standardMonthlyHours);
+    sundayStructuralAllocation = round2(otRate * cfg.sundayStructuralHours);
+    remaining = round2(compensationAmount - sundayStructuralAllocation);
+    transportFull = round2((remaining * cfg.transportPercent) / 100);
+    basicSalary = round2(remaining - transportFull);
+    basicHourlyRate = round4(basicSalary / cfg.basicHourlyDivisor);
+  }
 
   const normalPay = round2(hours.normalHours * basicHourlyRate);
 
@@ -162,6 +201,8 @@ export function computePrimarySite(input: EngineSiteInput, config: PayrollConfig
   return {
     ...hours,
     compensationAmount,
+    rateMode: manualRates ? 'MANUAL' : 'FORMULA',
+    rates: manualRates,
     transportPercent: cfg.transportPercent,
     standardMonthlyHours: cfg.standardMonthlyHours,
     sundayStructuralHours: cfg.sundayStructuralHours,
@@ -191,7 +232,11 @@ export function computeAdditionalSite(input: EngineSiteInput, config: PayrollCon
     sundayHours: input.hours.sundayHours || 0,
     otHours: input.hours.otHours || 0,
   };
-  const otRate = round4(input.compensationAmount / cfg.standardMonthlyHours);
+  // Entered rates (MANUAL) price the hours exactly; otherwise the site's agreed
+  // amount is divided by the standard monthly hours.
+  const otRate = input.rateMode === 'MANUAL' && input.rates
+    ? round4(input.rates.otRate)
+    : round4(input.compensationAmount / cfg.standardMonthlyHours);
   // An additional site is paid at that site's OT rate.
 
   const paidHours = round2(hours.normalHours + hours.sundayHours + hours.otHours);
