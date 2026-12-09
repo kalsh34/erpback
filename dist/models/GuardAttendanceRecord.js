@@ -42,7 +42,6 @@ const guardAttendanceSchema = new mongoose_1.Schema({
     date: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
     dayOfMonth: { type: Number, required: true },
     hoursWorked: { type: Number, required: true, min: 0.01 },
-    isHoliday: { type: Boolean, default: false },
     periodKey: { type: String, required: true, match: /^\d{4}-\d{2}$/ },
     status: { type: String, enum: Object.values(types_1.GuardAttendanceStatus), default: types_1.GuardAttendanceStatus.ACTIVE },
     source: { type: String, enum: Object.values(types_1.AttendanceSource), default: types_1.AttendanceSource.OPERATIONS_EDIT },

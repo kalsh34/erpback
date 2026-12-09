@@ -13,20 +13,36 @@ import mongoose, { Schema, Document } from 'mongoose';
  * One record per guard per run (unique runId + employeeId).
  */
 
+export type CompensationRoleSnapshot =
+  | 'GUARD_MALE'
+  | 'GUARD_FEMALE'
+  | 'SITE_LEADER'
+  | 'SHIFT_LEADER'
+  | 'SUPERVISOR'
+  /** Legacy rows only: priced the guard post before the gender split. */
+  | 'GUARD';
+
+const ROLE_ENUM = ['GUARD_MALE', 'GUARD_FEMALE', 'SITE_LEADER', 'SHIFT_LEADER', 'SUPERVISOR', 'GUARD'];
+
 export interface IPrimarySiteSnapshot {
   siteId: mongoose.Types.ObjectId;
   siteName: string;
   siteCode?: string;
-  /** Which agreed rate tier priced this guard: GUARD or SUPERVISOR (site leader). */
-  role?: 'GUARD' | 'SUPERVISOR';
+  /** Which agreed rate tier priced this guard (five tiers per site). */
+  role?: CompensationRoleSnapshot;
   taxCenter?: string;
   pensionCenter?: string;
   compensationAmount: number;
   /** How this record was priced: derived from the amount, or entered directly. */
   rateMode?: 'FORMULA' | 'MANUAL';
   /** Prices the payroll officer entered (MANUAL mode) — kept for the audit trail. */
-  rates?: { basicHourlyRate: number; otRate: number; transportAmount: number } | null;
-  transportPercent: number;
+  rates?: { basicHourlyRate: number; otRate: number; transportAmount?: number } | null;
+  /** Deprecated: the old transport % of the remaining amount. */
+  transportPercent?: number | null;
+  /** Transport per normal hour = basic hourly rate × this factor (0.25). */
+  transportMultiplier?: number;
+  /** ETB paid per normal hour worked, for transport. */
+  transportPerHour?: number;
   standardMonthlyHours: number;
   sundayStructuralHours: number;
   basicHourlyDivisor: number;
@@ -51,7 +67,7 @@ export interface IAdditionalSiteSnapshot {
   siteId: mongoose.Types.ObjectId;
   siteName: string;
   siteCode?: string;
-  role?: 'GUARD' | 'SUPERVISOR';
+  role?: CompensationRoleSnapshot;
   taxCenter?: string;
   pensionCenter?: string;
   compensationAmount: number;
@@ -120,7 +136,7 @@ const guardPayrollRecordSchema = new Schema<IGuardPayrollRecord>(
       siteId: { type: Schema.Types.ObjectId, ref: 'Site', required: true },
       siteName: { type: String, required: true },
       siteCode: { type: String },
-      role: { type: String, enum: ['GUARD', 'SUPERVISOR'], default: 'GUARD' },
+      role: { type: String, enum: ROLE_ENUM, default: 'GUARD_MALE' },
       taxCenter: { type: String },
       pensionCenter: { type: String },
       compensationAmount: { type: Number, required: true },
@@ -133,7 +149,9 @@ const guardPayrollRecordSchema = new Schema<IGuardPayrollRecord>(
         },
         default: null,
       },
-      transportPercent: { type: Number, required: true },
+      transportPercent: { type: Number, default: null },
+      transportMultiplier: { type: Number, default: 0.25 },
+      transportPerHour: { type: Number, default: 0 },
       standardMonthlyHours: { type: Number, required: true },
       sundayStructuralHours: { type: Number, required: true },
       basicHourlyDivisor: { type: Number, required: true },
@@ -158,7 +176,7 @@ const guardPayrollRecordSchema = new Schema<IGuardPayrollRecord>(
       siteId: { type: Schema.Types.ObjectId, ref: 'Site', required: true },
       siteName: { type: String, required: true },
       siteCode: { type: String },
-      role: { type: String, enum: ['GUARD', 'SUPERVISOR'], default: 'GUARD' },
+      role: { type: String, enum: ROLE_ENUM, default: 'GUARD_MALE' },
       taxCenter: { type: String },
       pensionCenter: { type: String },
       compensationAmount: { type: Number, required: true },

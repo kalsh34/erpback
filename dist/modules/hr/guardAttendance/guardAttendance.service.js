@@ -136,10 +136,9 @@ class GuardAttendanceService {
         });
         if (existing) {
             const previousHours = existing.hoursWorked;
-            if (previousHours !== hours || existing.isHoliday !== !!entry.isHoliday || (entry.notes ?? existing.notes) !== existing.notes) {
+            if (previousHours !== hours || (entry.notes ?? existing.notes) !== existing.notes) {
                 await this.assertDayTotal(entry.guardId, date, hours, existing._id);
                 existing.hoursWorked = hours;
-                existing.isHoliday = !!entry.isHoliday;
                 existing.periodKey = periodKey;
                 if (entry.notes !== undefined)
                     existing.notes = entry.notes;
@@ -156,8 +155,8 @@ class GuardAttendanceService {
                     action: 'GUARD_ATTENDANCE_UPDATE',
                     entity: 'GuardAttendanceRecord',
                     entityId: existing._id.toString(),
-                    oldValues: { hoursWorked: previousHours, isHoliday: !!(entry.isHoliday ?? existing.isHoliday) },
-                    newValues: { hoursWorked: hours, isHoliday: !!entry.isHoliday, date, siteId },
+                    oldValues: { hoursWorked: previousHours },
+                    newValues: { hoursWorked: hours, date, siteId },
                     ipAddress: auditCtx?.ip,
                     userAgent: auditCtx?.ua,
                 });
@@ -172,7 +171,6 @@ class GuardAttendanceService {
             date,
             dayOfMonth: this.parseDate(date).getDate(),
             hoursWorked: hours,
-            isHoliday: !!entry.isHoliday,
             periodKey,
             status: types_1.GuardAttendanceStatus.ACTIVE,
             source: params.source || types_1.AttendanceSource.OPERATIONS_EDIT,
@@ -185,7 +183,7 @@ class GuardAttendanceService {
             action: 'GUARD_ATTENDANCE_CREATE',
             entity: 'GuardAttendanceRecord',
             entityId: record._id.toString(),
-            newValues: { guardId: entry.guardId, siteId, date, hoursWorked: hours, isHoliday: !!entry.isHoliday },
+            newValues: { guardId: entry.guardId, siteId, date, hoursWorked: hours },
             ipAddress: auditCtx?.ip,
             userAgent: auditCtx?.ua,
         });
@@ -313,6 +311,7 @@ class GuardAttendanceService {
                     _id: guard._id,
                     employeeCode: guard.employeeCode,
                     firstName: guard.firstName,
+                    middleName: guard.middleName,
                     lastName: guard.lastName,
                     status: guard.status,
                 },
@@ -362,10 +361,10 @@ class GuardAttendanceService {
             const sites = (hours?.sites || []).map((s) => ({ ...s,
                 siteName: sitesById.get(s.siteId)?.siteName || s.siteName || 'Unknown site',
                 siteCode: sitesById.get(s.siteId)?.siteCode || '', isPrimary: s.siteId === primarySiteId,
-                totalHours: Math.round((s.normalHours + s.sundayHours + s.holidayHours) * 100) / 100,
+                totalHours: Math.round((s.normalHours + s.sundayHours + (s.otHours || 0)) * 100) / 100,
                 dayCount: 0,
             }));
-            return { guard: { _id: guard._id, employeeCode: guard.employeeCode, firstName: guard.firstName, lastName: guard.lastName, status: guard.status },
+            return { guard: { _id: guard._id, employeeCode: guard.employeeCode, firstName: guard.firstName, middleName: guard.middleName, lastName: guard.lastName, status: guard.status },
                 primarySiteId, primarySiteName: primarySiteId ? sitesById.get(primarySiteId)?.siteName : null,
                 sites, totalHours: Math.round(sites.reduce((n, s) => n + s.totalHours, 0) * 100) / 100,
                 warnings: [primary.message, !hours ? 'No attendance recorded; no earnings will be generated.' : undefined].filter(Boolean),
@@ -408,10 +407,8 @@ class GuardAttendanceService {
             if (!byGuard.has(gId))
                 byGuard.set(gId, new Map());
             const perSite = byGuard.get(gId);
-            const bucket = perSite.get(sId) || { totalHours: 0, holidayHours: 0, dayCount: 0 };
+            const bucket = perSite.get(sId) || { totalHours: 0, dayCount: 0 };
             bucket.totalHours = Math.round((bucket.totalHours + rec.hoursWorked) * 100) / 100;
-            if (rec.isHoliday)
-                bucket.holidayHours = Math.round((bucket.holidayHours + rec.hoursWorked) * 100) / 100;
             bucket.dayCount += 1;
             perSite.set(sId, bucket);
         }
@@ -436,7 +433,7 @@ class GuardAttendanceService {
             });
             sites.sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.siteName.localeCompare(b.siteName));
             rows.push({
-                guard: { _id: guard._id, employeeCode: guard.employeeCode, firstName: guard.firstName, lastName: guard.lastName, status: guard.status },
+                guard: { _id: guard._id, employeeCode: guard.employeeCode, firstName: guard.firstName, middleName: guard.middleName, lastName: guard.lastName, status: guard.status },
                 primarySiteId,
                 sites,
                 totalHours,
@@ -455,7 +452,7 @@ class GuardAttendanceService {
             periodKey,
             config: this.getConfig(),
             rows,
-            missingAttendance: missingGuards.map((g) => ({ _id: g._id, employeeCode: g.employeeCode, firstName: g.firstName, lastName: g.lastName })),
+            missingAttendance: missingGuards.map((g) => ({ _id: g._id, employeeCode: g.employeeCode, firstName: g.firstName, middleName: g.middleName, lastName: g.lastName })),
             grandTotal: Math.round(rows.reduce((s, r) => s + r.totalHours, 0) * 100) / 100,
         };
     }
@@ -475,8 +472,7 @@ class GuardAttendanceService {
             {
                 $group: {
                     _id: { guardId: '$guardId', siteId: '$siteId' },
-                    normalHours: { $sum: { $cond: [{ $eq: ['$isHoliday', false] }, '$hoursWorked', 0] } },
-                    holidayHours: { $sum: { $cond: [{ $eq: ['$isHoliday', true] }, '$hoursWorked', 0] } },
+                    normalHours: { $sum: '$hoursWorked' },
                     dayCount: { $sum: 1 },
                 },
             },
@@ -485,7 +481,6 @@ class GuardAttendanceService {
             guardId: String(r._id.guardId),
             siteId: String(r._id.siteId),
             normalHours: Math.round(r.normalHours * 100) / 100,
-            holidayHours: Math.round(r.holidayHours * 100) / 100,
             dayCount: r.dayCount,
         }));
     }
@@ -512,7 +507,7 @@ class GuardAttendanceService {
             query.guardId = filters.guardId;
         return GuardAttendanceRecord_1.GuardAttendanceRecord.find(query)
             .populate('siteId', 'siteName siteCode')
-            .populate('guardId', 'employeeCode firstName lastName')
+            .populate('guardId', 'employeeCode firstName middleName lastName')
             .sort({ date: -1, createdAt: -1 })
             .limit(Math.min(filters.limit || 200, 500));
     }

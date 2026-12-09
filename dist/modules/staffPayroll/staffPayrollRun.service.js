@@ -87,9 +87,19 @@ class StaffPayrollRunService {
             contractsByEmployee.get(key).push(c);
         }
         const otByEmployee = new Map();
+        const otLinesByEmployee = new Map();
         for (const e of otEntries) {
             const k = e.employeeId.toString();
             otByEmployee.set(k, (0, staffPayrollEngine_1.round2)((otByEmployee.get(k) || 0) + e.amount));
+            const lines = otLinesByEmployee.get(k) || [];
+            lines.push({
+                type: e.type || 'MANUAL',
+                hours: e.hours ?? null,
+                hourlyRate: e.hourlyRate ?? null,
+                multiplier: e.multiplier ?? null,
+                amount: (0, staffPayrollEngine_1.round2)(e.amount),
+            });
+            otLinesByEmployee.set(k, lines);
         }
         const bonusByEmployee = new Map();
         for (const b of bonusEntries) {
@@ -170,6 +180,7 @@ class StaffPayrollRunService {
                     pensionEnrolled: contract.pensionEnrolled !== false,
                 },
                 overtimeAmount: result.overtimeAmount,
+                otBreakdown: otLinesByEmployee.get(key) || [],
                 bonusAmount: result.bonusAmount,
                 grossEarnings: result.grossEarnings,
                 taxableEarnings: result.taxableEarnings,

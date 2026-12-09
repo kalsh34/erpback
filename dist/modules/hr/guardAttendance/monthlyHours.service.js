@@ -25,16 +25,21 @@ const ymKey = (year, month) => {
 /**
  * MONTHLY TOTAL HOURS — the second attendance input mode.
  *
- * The site officer enters ONE total per guard + site + month and classifies
- * it into normal / holiday / sunday hours. Holiday and Sunday hours are
- * multiplied by the OT rate in payroll; normal hours are not.
+ * The site officer enters ONE total per guard + site + month and classifies it
+ * into three sections:
+ *   • normal hours  — paid at the site's basic hourly rate (primary site only)
+ *   • Sunday hours  — Sunday / rest-day work, paid at the OT rate
+ *   • OT hours      — extra overtime, paid at the OT rate
+ *
+ * A guard who is NOT primary at a site only enters OT hours there: their normal
+ * hours belong to the sheet of the site they are primary at.
  *
  * A monthly sheet overrides daily records for that guard + site only.
  * Other sites retain their own daily fallback, without double-counting.
  */
 class GuardMonthlyHoursService {
     static assertBucket(bucket) {
-        for (const key of ['normalHours', 'holidayHours', 'sundayHours']) {
+        for (const key of ['normalHours', 'sundayHours', 'otHours']) {
             const v = bucket[key];
             if (typeof v !== 'number' || !Number.isFinite(v)) {
                 throw ApiError_1.ApiError.badRequest(`${key} must be a number`);
@@ -46,11 +51,11 @@ class GuardMonthlyHoursService {
             if (v > MAX_MONTHLY_HOURS)
                 throw ApiError_1.ApiError.badRequest(`${key} cannot exceed ${MAX_MONTHLY_HOURS}h per month`);
         }
-        if (bucket.normalHours + bucket.holidayHours + bucket.sundayHours > MAX_MONTHLY_HOURS) {
+        if (bucket.normalHours + bucket.sundayHours + bucket.otHours > MAX_MONTHLY_HOURS) {
             throw ApiError_1.ApiError.badRequest(`Combined monthly hours cannot exceed ${MAX_MONTHLY_HOURS}h`);
         }
-        if (bucket.normalHours + bucket.holidayHours + bucket.sundayHours <= 0) {
-            throw ApiError_1.ApiError.badRequest('Enter hours in at least one section (normal, holiday or Sunday)');
+        if (bucket.normalHours + bucket.sundayHours + bucket.otHours <= 0) {
+            throw ApiError_1.ApiError.badRequest('Enter hours in at least one section (normal, Sunday or OT)');
         }
     }
     /** Guard, site and assignment checks shared by every write. */
@@ -89,31 +94,36 @@ class GuardMonthlyHoursService {
                 if (!entry.guardId || !entry.siteId)
                     throw ApiError_1.ApiError.badRequest('guardId and siteId are required');
                 this.assertBucket(entry);
-                await this.assertGuardSite(entry.guardId, entry.siteId, params.year, params.month);
+                const { assignment } = await this.assertGuardSite(entry.guardId, entry.siteId, params.year, params.month);
+                const next = {
+                    normalHours: (0, monthlyHours_helpers_1.round2)(entry.normalHours),
+                    sundayHours: (0, monthlyHours_helpers_1.round2)(entry.sundayHours),
+                    otHours: (0, monthlyHours_helpers_1.round2)(entry.otHours),
+                };
+                // A guard who is not primary at this site only works extra OT here; their
+                // normal hours are entered on their primary site's sheet.
+                if (!assignment.isPrimary && next.normalHours > 0) {
+                    throw ApiError_1.ApiError.badRequest('This guard is not primary at this site — enter Sunday/OT hours only. Normal hours belong to the sheet of their primary site.');
+                }
                 const existing = await GuardMonthlyHours_1.GuardMonthlyHours.findOne({
                     guardId: entry.guardId,
                     siteId: entry.siteId,
                     periodKey,
                 });
-                const next = {
-                    normalHours: (0, monthlyHours_helpers_1.round2)(entry.normalHours),
-                    holidayHours: (0, monthlyHours_helpers_1.round2)(entry.holidayHours),
-                    sundayHours: (0, monthlyHours_helpers_1.round2)(entry.sundayHours),
-                };
                 if (existing) {
                     const previous = {
                         normalHours: existing.normalHours,
-                        holidayHours: existing.holidayHours,
                         sundayHours: existing.sundayHours,
+                        otHours: existing.otHours || 0,
                     };
                     const changed = previous.normalHours !== next.normalHours ||
-                        previous.holidayHours !== next.holidayHours ||
                         previous.sundayHours !== next.sundayHours ||
+                        previous.otHours !== next.otHours ||
                         (entry.notes ?? existing.notes) !== existing.notes;
                     if (changed) {
                         existing.normalHours = next.normalHours;
-                        existing.holidayHours = next.holidayHours;
                         existing.sundayHours = next.sundayHours;
+                        existing.otHours = next.otHours;
                         if (entry.notes !== undefined)
                             existing.notes = entry.notes;
                         existing.updatedBy = params.userId;
@@ -147,7 +157,7 @@ class GuardMonthlyHoursService {
                         source: params.source || 'HR_MANUAL',
                         recordedBy: params.userId,
                         updatedBy: params.userId,
-                        changeHistory: [{ previous: { normalHours: 0, holidayHours: 0, sundayHours: 0 }, new: next, changedBy: params.userId, changedAt: new Date() }],
+                        changeHistory: [{ previous: { normalHours: 0, sundayHours: 0, otHours: 0 }, new: next, changedBy: params.userId, changedAt: new Date() }],
                     });
                     await AuditService_1.AuditService.log({
                         userId: params.userId,
@@ -181,11 +191,9 @@ class GuardMonthlyHoursService {
             if (!byGuard.has(gId))
                 byGuard.set(gId, new Map());
             const perSite = byGuard.get(gId);
-            const bucket = perSite.get(sId) || { siteName: siteDoc?.siteName || 'Site', totalHours: 0, holidayHours: 0, normalHours: 0, sundayHours: 0 };
+            const bucket = perSite.get(sId) || { siteName: siteDoc?.siteName || 'Site', totalHours: 0, normalHours: 0, sundayHours: 0 };
             bucket.totalHours = (0, monthlyHours_helpers_1.round2)(bucket.totalHours + rec.hoursWorked);
-            if (rec.isHoliday)
-                bucket.holidayHours = (0, monthlyHours_helpers_1.round2)(bucket.holidayHours + rec.hoursWorked);
-            else if (new Date(`${rec.date}T00:00:00.000Z`).getUTCDay() === 0)
+            if (new Date(`${rec.date}T00:00:00.000Z`).getUTCDay() === 0)
                 bucket.sundayHours = (0, monthlyHours_helpers_1.round2)(bucket.sundayHours + rec.hoursWorked);
             else
                 bucket.normalHours = (0, monthlyHours_helpers_1.round2)(bucket.normalHours + rec.hoursWorked);
@@ -243,12 +251,9 @@ class GuardMonthlyHoursService {
             const daily = dailyByGuard.get(gId)?.get(sId) || null;
             const warnings = [];
             if (sheet && daily) {
-                const sheetTotal = (0, monthlyHours_helpers_1.round2)(sheet.normalHours + sheet.holidayHours + sheet.sundayHours);
+                const sheetTotal = (0, monthlyHours_helpers_1.round2)(sheet.normalHours + sheet.sundayHours + sheet.otHours);
                 if (Math.abs(sheetTotal - daily.totalHours) > 0.01) {
                     warnings.push(`Monthly total ${sheetTotal}h differs from daily records ${daily.totalHours}h — the monthly sheet is what payroll will use.`);
-                }
-                if (Math.abs(sheet.holidayHours - daily.holidayHours) > 0.01) {
-                    warnings.push(`Holiday hours ${sheet.holidayHours}h differ from daily records ${daily.holidayHours}h.`);
                 }
             }
             else if (sheet && !daily && dailyByGuard.has(gId)) {
@@ -268,6 +273,7 @@ class GuardMonthlyHoursService {
                     _id: guard._id,
                     employeeCode: guard.employeeCode,
                     firstName: guard.firstName,
+                    middleName: guard.middleName,
                     lastName: guard.lastName,
                     status: guard.status,
                 },
@@ -276,13 +282,13 @@ class GuardMonthlyHoursService {
                     ? {
                         _id: sheet._id.toString(),
                         normalHours: sheet.normalHours,
-                        holidayHours: sheet.holidayHours,
                         sundayHours: sheet.sundayHours,
+                        otHours: sheet.otHours || 0,
                         notes: sheet.notes || '',
                     }
                     : null,
                 daily: daily
-                    ? { totalHours: daily.totalHours, holidayHours: daily.holidayHours, normalHours: daily.normalHours, sundayHours: daily.sundayHours }
+                    ? { totalHours: daily.totalHours, normalHours: daily.normalHours, sundayHours: daily.sundayHours }
                     : null,
                 warnings,
             };
@@ -297,14 +303,178 @@ class GuardMonthlyHoursService {
                 savedSheets,
                 guardsWithDaily: dailyByGuard.size,
                 totalNormal: (0, monthlyHours_helpers_1.round2)(sheets.reduce((s, x) => s + x.normalHours, 0)),
-                totalHoliday: (0, monthlyHours_helpers_1.round2)(sheets.reduce((s, x) => s + x.holidayHours, 0)),
                 totalSunday: (0, monthlyHours_helpers_1.round2)(sheets.reduce((s, x) => s + x.sundayHours, 0)),
+                totalOt: (0, monthlyHours_helpers_1.round2)(sheets.reduce((s, x) => s + (x.otHours || 0), 0)),
             },
         };
     }
     /**
+     * PRINTABLE MONTHLY SHEET — grouped by each guard's PRIMARY site.
+     *
+     * Mirrors the paper sheet the sites sign:
+     *   site → its fixed (primary) workers → normal / Sunday / OT hours there,
+     *   then the extra OT hours each worker put in at OTHER sites, by site name.
+     *
+     * Hours come from the monthly sheet when it exists (the payroll source of
+     * truth) and fall back to daily records for guards entered day by day.
+     */
+    static async getMonthlyReport(year, month, siteId) {
+        const periodKey = ymKey(year, month);
+        const monthStart = new Date(Date.UTC(year, month - 1, 1));
+        const monthEnd = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+        const assignments = await PrimarySiteAssignment_1.PrimarySiteAssignment.find({
+            effectiveFrom: { $lte: monthEnd },
+            $or: [{ effectiveTo: null }, { effectiveTo: { $gte: monthStart } }],
+        })
+            .populate('siteId', 'siteName siteCode')
+            .sort({ isPrimary: -1, effectiveFrom: -1 });
+        const siteIdOf = (site) => (site && site._id ? site._id : site).toString();
+        // One row per guard + site (older history rows collapse onto the newest).
+        const assignmentByGuardSite = new Map();
+        const sitesByGuard = new Map();
+        const addPair = (gId, sId) => {
+            if (!sitesByGuard.has(gId))
+                sitesByGuard.set(gId, new Set());
+            sitesByGuard.get(gId).add(sId);
+        };
+        for (const assignment of assignments) {
+            const gId = assignment.guardId.toString();
+            const sId = siteIdOf(assignment.siteId);
+            const key = `${gId}:${sId}`;
+            if (assignmentByGuardSite.has(key))
+                continue;
+            assignmentByGuardSite.set(key, assignment);
+            addPair(gId, sId);
+        }
+        const [sheets, dailyByGuard] = await Promise.all([
+            GuardMonthlyHours_1.GuardMonthlyHours.find({ periodKey }),
+            this.dailyTotalsForPeriod(periodKey),
+        ]);
+        const sheetByGuardSite = new Map();
+        for (const sheet of sheets) {
+            const gId = sheet.guardId.toString();
+            const sId = sheet.siteId.toString();
+            sheetByGuardSite.set(`${gId}:${sId}`, sheet);
+            addPair(gId, sId);
+        }
+        for (const [gId, perSite] of dailyByGuard) {
+            for (const sId of perSite.keys())
+                addPair(gId, sId);
+        }
+        const guardIds = [...sitesByGuard.keys()];
+        const [guards, siteDocs] = await Promise.all([
+            guardIds.length ? Employee_1.Employee.find({ _id: { $in: guardIds } }).sort({ employeeCode: 1 }) : Promise.resolve([]),
+            Site_1.Site.find({ _id: { $in: [...new Set([...sitesByGuard.values()].flatMap((s) => [...s]))] } }).select('siteName siteCode'),
+        ]);
+        const guardById = new Map(guards.map((g) => [g._id.toString(), g]));
+        const siteById = new Map(siteDocs.map((s) => [s._id.toString(), { siteName: s.siteName || '', siteCode: s.siteCode || '' }]));
+        /** Hours a guard worked at one site: monthly sheet wins, daily records are the fallback. */
+        const hoursAt = (gId, sId) => {
+            const sheet = sheetByGuardSite.get(`${gId}:${sId}`);
+            if (sheet) {
+                return {
+                    normalHours: (0, monthlyHours_helpers_1.round2)(sheet.normalHours),
+                    sundayHours: (0, monthlyHours_helpers_1.round2)(sheet.sundayHours),
+                    otHours: (0, monthlyHours_helpers_1.round2)(sheet.otHours || 0),
+                    source: 'MONTHLY',
+                };
+            }
+            const daily = dailyByGuard.get(gId)?.get(sId);
+            if (daily) {
+                return {
+                    normalHours: (0, monthlyHours_helpers_1.round2)(daily.normalHours),
+                    sundayHours: (0, monthlyHours_helpers_1.round2)(daily.sundayHours),
+                    otHours: 0,
+                    source: 'DAILY',
+                };
+            }
+            return null;
+        };
+        const groups = new Map();
+        const groupFor = (sId) => {
+            const key = sId || 'UNASSIGNED';
+            if (!groups.has(key)) {
+                const info = sId ? siteById.get(sId) : null;
+                groups.set(key, {
+                    siteId: sId,
+                    siteName: info?.siteName || 'No primary site',
+                    siteCode: info?.siteCode || '',
+                    workers: [],
+                    totals: { normalHours: 0, sundayHours: 0, otHours: 0, extraOtHours: 0, totalOtHours: 0 },
+                });
+            }
+            return groups.get(key);
+        };
+        for (const guardId of guardIds) {
+            const guard = guardById.get(guardId);
+            if (!guard)
+                continue;
+            const ownSiteIds = [...(sitesByGuard.get(guardId) || [])];
+            // assignmentByGuardSite is sorted isPrimary-first, so the first primary wins.
+            const primaryAssignment = ownSiteIds
+                .map((sId) => assignmentByGuardSite.get(`${guardId}:${sId}`))
+                .find((a) => a && a.isPrimary);
+            const primarySiteId = primaryAssignment ? siteIdOf(primaryAssignment.siteId) : null;
+            const atPrimary = primarySiteId ? hoursAt(guardId, primarySiteId) : null;
+            const normalHours = (0, monthlyHours_helpers_1.round2)(atPrimary?.normalHours || 0);
+            const sundayHours = (0, monthlyHours_helpers_1.round2)(atPrimary?.sundayHours || 0);
+            const otHours = (0, monthlyHours_helpers_1.round2)(atPrimary?.otHours || 0);
+            // Extra work at other sites — priced at that site's OT rate, so normal hours
+            // entered there (legacy rows) count as OT hours too.
+            const extraSites = ownSiteIds
+                .filter((sId) => sId !== primarySiteId)
+                .map((sId) => {
+                const h = hoursAt(guardId, sId);
+                if (!h)
+                    return null;
+                const extraOt = (0, monthlyHours_helpers_1.round2)(h.normalHours + h.sundayHours + h.otHours);
+                if (extraOt <= 0)
+                    return null;
+                return {
+                    siteId: sId,
+                    siteName: siteById.get(sId)?.siteName || 'Site',
+                    otHours: extraOt,
+                };
+            })
+                .filter(Boolean);
+            extraSites.sort((a, b) => a.siteName.localeCompare(b.siteName));
+            const extraOtHours = (0, monthlyHours_helpers_1.round2)(extraSites.reduce((sum, s) => sum + s.otHours, 0));
+            const group = groupFor(primarySiteId);
+            group.workers.push({
+                guard: {
+                    _id: guardId,
+                    employeeCode: guard.employeeCode,
+                    firstName: guard.firstName,
+                    middleName: guard.middleName,
+                    lastName: guard.lastName,
+                },
+                role: primaryAssignment?.role || 'GUARD',
+                normalHours,
+                sundayHours,
+                otHours,
+                extraSites,
+                extraOtHours,
+                totalOtHours: (0, monthlyHours_helpers_1.round2)(sundayHours + otHours + extraOtHours),
+            });
+            group.totals.normalHours = (0, monthlyHours_helpers_1.round2)(group.totals.normalHours + normalHours);
+            group.totals.sundayHours = (0, monthlyHours_helpers_1.round2)(group.totals.sundayHours + sundayHours);
+            group.totals.otHours = (0, monthlyHours_helpers_1.round2)(group.totals.otHours + otHours);
+            group.totals.extraOtHours = (0, monthlyHours_helpers_1.round2)(group.totals.extraOtHours + extraOtHours);
+            group.totals.totalOtHours = (0, monthlyHours_helpers_1.round2)(group.totals.totalOtHours + sundayHours + otHours + extraOtHours);
+        }
+        const sites = [...groups.values()]
+            .filter((g) => !siteId || g.siteId === siteId)
+            .map((g) => ({
+            ...g,
+            workers: [...g.workers].sort((a, b) => String(a.guard.employeeCode || '').localeCompare(String(b.guard.employeeCode || ''))),
+        }))
+            .sort((a, b) => (a.siteId ? 0 : 1) - (b.siteId ? 0 : 1) || a.siteName.localeCompare(b.siteName));
+        return { periodKey, year, month, generatedAt: new Date().toISOString(), sites };
+    }
+    /**
      * Canonical hours feed for guard payroll: monthly sheets win; daily sums
-     * are the fallback. Holiday and Sunday hours must be priced at the OT rate.
+     * are the fallback. Sunday and OT hours must be priced at the OT rate.
+  
      */
     static async getPayrollHours(year, month, guardId) {
         const periodKey = ymKey(year, month);
@@ -331,17 +501,16 @@ class GuardMonthlyHoursService {
                     normalHours: {
                         $sum: {
                             $cond: [
-                                { $and: [{ $eq: ['$isHoliday', false] }, { $ne: [{ $dayOfWeek: { $toDate: '$date' } }, 1] }] },
+                                { $ne: [{ $dayOfWeek: { $toDate: '$date' } }, 1] },
                                 '$hoursWorked',
                                 0,
                             ],
                         },
                     },
-                    holidayHours: { $sum: { $cond: [{ $eq: ['$isHoliday', true] }, '$hoursWorked', 0] } },
                     sundayHours: {
                         $sum: {
                             $cond: [
-                                { $and: [{ $eq: ['$isHoliday', false] }, { $eq: [{ $dayOfWeek: { $toDate: '$date' } }, 1] }] },
+                                { $eq: [{ $dayOfWeek: { $toDate: '$date' } }, 1] },
                                 '$hoursWorked',
                                 0,
                             ],
@@ -358,15 +527,15 @@ class GuardMonthlyHoursService {
                 byGuard.set(gId, {
                     guardId: gId,
                     sites: [],
-                    totals: { normalHours: 0, holidayHours: 0, sundayHours: 0 },
+                    totals: { normalHours: 0, sundayHours: 0, otHours: 0 },
                     source: site.source,
                 });
             }
             const entry = byGuard.get(gId);
             entry.sites.push(site);
             entry.totals.normalHours = (0, monthlyHours_helpers_1.round2)(entry.totals.normalHours + site.normalHours);
-            entry.totals.holidayHours = (0, monthlyHours_helpers_1.round2)(entry.totals.holidayHours + site.holidayHours);
             entry.totals.sundayHours = (0, monthlyHours_helpers_1.round2)(entry.totals.sundayHours + site.sundayHours);
+            entry.totals.otHours = (0, monthlyHours_helpers_1.round2)(entry.totals.otHours + site.otHours);
             if (site.source === 'MONTHLY')
                 entry.source = 'MONTHLY';
         };
@@ -377,8 +546,8 @@ class GuardMonthlyHoursService {
                 siteId: sId,
                 siteName: siteDoc?.siteName,
                 normalHours: sheet.normalHours,
-                holidayHours: sheet.holidayHours,
                 sundayHours: sheet.sundayHours,
+                otHours: sheet.otHours || 0,
                 source: 'MONTHLY',
             });
         }
@@ -387,8 +556,8 @@ class GuardMonthlyHoursService {
                 siteId: row._id.siteId.toString(),
                 siteName: siteById.get(row._id.siteId.toString())?.siteName,
                 normalHours: (0, monthlyHours_helpers_1.round2)(row.normalHours),
-                holidayHours: (0, monthlyHours_helpers_1.round2)(row.holidayHours),
                 sundayHours: (0, monthlyHours_helpers_1.round2)(row.sundayHours || 0),
+                otHours: 0,
                 source: 'DAILY',
             });
         }

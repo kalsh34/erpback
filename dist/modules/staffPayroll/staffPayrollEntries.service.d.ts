@@ -16,11 +16,22 @@ export declare class StaffPayrollEntriesService {
     }> & {
         __v: number;
     })[]>;
+    /**
+     * Save overtime for one employee, month and TYPE.
+     *   • hours + type      → amount = hours × hourly rate × type multiplier
+     *   • amountOverride    → pay exactly this amount (type MANUAL)
+     *   • legacy amount     → stored as it is, no type (old clients keep working)
+     * The hourly rate is the employee's contract wage divided by the standard
+     * monthly hours, so two staff with different wages are paid differently for
+     * the same overtime.
+     */
     static saveOvertime(input: {
         employeeId: string;
         periodKey: string;
-        amount: number;
+        type?: string;
         hours?: number | null;
+        amount?: number | null;
+        amountOverride?: number | null;
         notes?: string;
     }, userId: string, auditCtx?: AuditCtx): Promise<import("mongoose").Document<unknown, {}, import("../../models/StaffPayrollEntries").IStaffOvertimeEntry, {}, {}> & import("../../models/StaffPayrollEntries").IStaffOvertimeEntry & Required<{
         _id: import("mongoose").Types.ObjectId;

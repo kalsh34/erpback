@@ -39,6 +39,8 @@ export interface IStaffPayrollRecord extends Document {
     accountNumber?: string;
   };
   overtimeAmount: number;
+  /** One line per overtime type used in this month (hours × rate × multiplier). */
+  otBreakdown?: { type: string; hours: number | null; hourlyRate: number | null; multiplier: number | null; amount: number }[];
   bonusAmount: number;
   grossEarnings: number;
   taxableEarnings: number;
@@ -77,6 +79,13 @@ const staffPayrollRecordSchema = new Schema<IStaffPayrollRecord>(
       accountNumber: { type: String },
     },
     overtimeAmount: { type: Number, required: true, min: 0 },
+    otBreakdown: [{
+      type: { type: String, required: true },
+      hours: { type: Number, default: null },
+      hourlyRate: { type: Number, default: null },
+      multiplier: { type: Number, default: null },
+      amount: { type: Number, required: true },
+    }],
     bonusAmount: { type: Number, required: true, min: 0 },
     grossEarnings: { type: Number, required: true },
     taxableEarnings: { type: Number, required: true },

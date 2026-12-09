@@ -1,6 +1,9 @@
+export type AssignmentRole = 'GUARD' | 'SUPERVISOR';
 export interface AssignmentInterval {
     _id?: unknown;
+    siteId?: unknown;
     isPrimary?: boolean;
+    role?: AssignmentRole | string;
     effectiveFrom: Date;
     effectiveTo?: Date | null;
 }

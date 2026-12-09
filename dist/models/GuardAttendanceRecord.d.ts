@@ -23,7 +23,6 @@ export interface IGuardAttendanceRecord extends Document {
     date: string;
     dayOfMonth: number;
     hoursWorked: number;
-    isHoliday: boolean;
     periodKey: string;
     status: GuardAttendanceStatus;
     source: AttendanceSource;

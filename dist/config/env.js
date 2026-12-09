@@ -29,5 +29,17 @@ exports.config = {
         const v = parseFloat(process.env.ATTENDANCE_EXPECTED_DAILY_HOURS || '');
         return Number.isFinite(v) && v > 0 ? v : 12;
     })(),
+    // AI assistant ("Ask Vital"). Optional: without an API key the assistant
+    // reports itself as not configured and the rest of the app runs unchanged.
+    // Any OpenAI-compatible endpoint works — set AI_BASE_URL to its /v1 URL.
+    ai: {
+        apiKey: process.env.AI_API_KEY || process.env.ZAI_API_KEY || '',
+        baseUrl: (process.env.AI_BASE_URL || process.env.ZAI_API_BASE || 'https://api.openai.com/v1').replace(/\/+$/, ''),
+        model: process.env.AI_MODEL || 'gpt-4o-mini',
+        maxSteps: (() => {
+            const v = parseInt(process.env.AI_MAX_STEPS || '', 10);
+            return Number.isFinite(v) && v > 0 ? Math.min(v, 6) : 4;
+        })(),
+    },
 };
 //# sourceMappingURL=env.js.map

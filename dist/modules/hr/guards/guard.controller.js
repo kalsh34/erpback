@@ -125,6 +125,17 @@ class GuardController {
             next(error);
         }
     }
+    static async changeAssignmentRole(req, res, next) {
+        try {
+            const data = await guard_service_1.GuardService.changeAssignmentRole(req.params.assignmentId, req.body, {
+                userId: req.user?.userId || '', ip: req.ip, ua: req.get('user-agent'),
+            });
+            res.json({ success: true, data });
+        }
+        catch (error) {
+            next(error);
+        }
+    }
     static async setPrimarySite(req, res, next) {
         try {
             const assignment = await guard_service_1.GuardService.setPrimarySite(req.params.guardId, req.body.siteId, {

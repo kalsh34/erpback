@@ -1,9 +1,17 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
-/** Which post the agreed amount prices. The guard's assignment role picks the tier. */
-export type CompensationRole = 'GUARD' | 'SUPERVISOR';
-export const COMPENSATION_ROLES: CompensationRole[] = ['GUARD', 'SUPERVISOR'];
-export const DEFAULT_COMPENSATION_ROLE: CompensationRole = 'GUARD';
+/**
+ * Which post the agreed amount prices. Five tiers per site:
+ *   GUARD_MALE / GUARD_FEMALE — the normal guard post, split by the guard's gender
+ *   SITE_LEADER / SHIFT_LEADER / SUPERVISOR — the three leader posts
+ * The assignment picks the post; the guard's gender picks which guard tier pays.
+ */
+export type CompensationRole = 'GUARD_MALE' | 'GUARD_FEMALE' | 'SITE_LEADER' | 'SHIFT_LEADER' | 'SUPERVISOR';
+export const COMPENSATION_ROLES: CompensationRole[] = ['GUARD_MALE', 'GUARD_FEMALE', 'SITE_LEADER', 'SHIFT_LEADER', 'SUPERVISOR'];
+export const DEFAULT_COMPENSATION_ROLE: CompensationRole = 'GUARD_MALE';
+/** Rows written before the five tiers existed carry 'GUARD' and price the male-guard post. */
+export const LEGACY_GUARD_ROLE = 'GUARD';
+export const STORED_COMPENSATION_ROLES = [...COMPENSATION_ROLES, LEGACY_GUARD_ROLE];
 
 /**
  * How this post's prices are established.
@@ -18,12 +26,12 @@ export const DEFAULT_RATE_MODE: RateMode = 'FORMULA';
 
 /** Prices entered directly by the payroll officer. Only read when rateMode is MANUAL. */
 export interface ISiteDirectRates {
-  /** ETB per normal hour (basic hourly rate). */
+  /** ETB per normal hour (basic hourly rate). Transport pays 0.25 × this per normal hour. */
   basicHourlyRate: number;
   /** ETB per Sunday/OT hour. */
   otRate: number;
-  /** ETB per month, paid once when the guard has primary-site attendance. */
-  transportAmount: number;
+  /** Deprecated: transport now follows normal hours. Kept so old rows still load. */
+  transportAmount?: number;
 }
 
 /**
@@ -44,10 +52,12 @@ export interface ISiteDirectRates {
  * Derived values are never stored — always computed by the engine:
  *   OT Rate                = compensationAmount / standardMonthlyHours (240)
  *   Sunday Structural      = OT Rate × 32
- *   Remaining              = compensationAmount − Sunday Structural
- *   Transport              = Remaining × transport%  (not taxable, primary only)
- *   Basic Salary           = Remaining − Transport
+ *   Basic Salary           = compensationAmount − Sunday Structural
  *   Basic Hourly Rate      = Basic Salary / 208
+ *   Transport per hour     = Basic Hourly Rate × transportMultiplier (0.25)
+ *   Transport paid         = normal hours worked × transport per hour
+ *                            (not taxable, primary site only)
+ * Transport is paid on top of the compensation; it is no longer taken out of it.
  */
 /**
  * Optional PER-TIER (per-row) formula overrides. Any missing number falls back
@@ -56,6 +66,9 @@ export interface ISiteDirectRates {
  * past payroll snapshots the resolved values it actually used.
  */
 export interface ISiteFormulaOverride {
+  /** Transport per normal hour = basic hourly rate × this factor (default 0.25). */
+  transportMultiplier?: number;
+  /** Deprecated: the old transport % of the remaining amount. Ignored by payroll. */
   transportPercent?: number;
   standardMonthlyHours?: number;
   sundayStructuralHours?: number;
@@ -108,7 +121,7 @@ export interface IGuardSiteCompensation extends Document {
 const guardSiteCompensationSchema = new Schema<IGuardSiteCompensation>(
   {
     siteId: { type: Schema.Types.ObjectId, ref: 'Site', required: true },
-    role: { type: String, enum: COMPENSATION_ROLES, default: DEFAULT_COMPENSATION_ROLE, required: true },
+    role: { type: String, enum: STORED_COMPENSATION_ROLES, default: DEFAULT_COMPENSATION_ROLE, required: true },
     compensationAmount: {
       type: Number,
       required: true,
@@ -132,6 +145,7 @@ const guardSiteCompensationSchema = new Schema<IGuardSiteCompensation>(
     isCurrent: { type: Boolean, default: true },
     formula: {
       type: {
+        transportMultiplier: { type: Number, min: 0, max: 10 },
         transportPercent: { type: Number, min: 0, max: 100 },
         standardMonthlyHours: { type: Number, min: 1, max: 744 },
         sundayStructuralHours: { type: Number, min: 0, max: 200 },

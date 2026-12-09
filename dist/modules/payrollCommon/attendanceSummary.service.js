@@ -105,9 +105,9 @@ class AttendanceSummaryService {
             const prior = priorByGuard.get(guardId);
             const std = prior?.std || 240;
             const normalHours = round2(hours?.totals.normalHours || 0);
-            const holidayHours = round2(hours?.totals.holidayHours || 0);
             const sundayHours = round2(hours?.totals.sundayHours || 0);
-            const totalHours = round2(normalHours + holidayHours + sundayHours);
+            const otHours = round2(hours?.totals.otHours || 0);
+            const totalHours = round2(normalHours + sundayHours + otHours);
             const source = hours?.source || 'NONE';
             const shortfall = Math.max(0, std - totalHours);
             const comp = prior?.comp || 0;
@@ -117,8 +117,8 @@ class AttendanceSummaryService {
                 employeeId: guardId,
                 source,
                 normalHours,
-                holidayHours,
                 sundayHours,
+                otHours,
                 totalHours,
                 standardMonthlyHours: std,
                 percentageOfStandard: std > 0 ? round2((totalHours / std) * 100) : null,

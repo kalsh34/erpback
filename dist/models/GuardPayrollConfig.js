@@ -38,6 +38,7 @@ const mongoose_1 = __importStar(require("mongoose"));
 const guardPayrollConfigSchema = new mongoose_1.Schema({
     key: { type: String, required: true, unique: true, default: 'default' },
     transportPercent: { type: Number, default: 20, min: 0, max: 100 },
+    transportMultiplier: { type: Number, default: 0.25, min: 0, max: 10 },
     standardMonthlyHours: { type: Number, default: 240, min: 1 },
     sundayStructuralHours: { type: Number, default: 32, min: 0 },
     basicHourlyDivisor: { type: Number, default: 208, min: 1 },

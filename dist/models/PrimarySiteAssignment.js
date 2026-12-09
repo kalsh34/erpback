@@ -38,7 +38,7 @@ const mongoose_1 = __importStar(require("mongoose"));
 const primarySiteAssignmentSchema = new mongoose_1.Schema({
     guardId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Employee', required: true },
     siteId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Site', required: true },
-    role: { type: String, enum: ['GUARD', 'SUPERVISOR'], default: 'GUARD' },
+    role: { type: String, enum: ['GUARD', 'SITE_LEADER', 'SHIFT_LEADER', 'SUPERVISOR'], default: 'GUARD' },
     isPrimary: { type: Boolean, default: false },
     standardMonthlyHours: { type: Number, required: true },
     hourlyRate: { type: Number, required: true },

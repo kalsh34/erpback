@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { CompensationRole } from '../../models/GuardSiteCompensation';
 import { IGuardPayrollRun } from '../../models/GuardPayrollRun';
 import { PayrollRecordStatus } from '../../types';
 interface AuditCtx {
@@ -9,6 +10,8 @@ interface AuditCtx {
 export interface CalculateOptions {
     /** Only calculate guards whose primary site is this site ('ALL'/null = every site). */
     siteId?: string | null;
+    /** Only calculate guards whose primary site is one of these sites. Empty = every site. */
+    siteIds?: string[] | null;
     /** full = replace scoped records; remaining = insert only guards with no record yet. */
     mode?: 'full' | 'remaining';
 }
@@ -42,13 +45,14 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
                     otRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     totalHours: number;
                     siteEarnings: number;
                 } | {
@@ -56,10 +60,19 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
-                    transportPercent: number;
+                    rateMode?: "FORMULA" | "MANUAL";
+                    rates?: {
+                        basicHourlyRate: number;
+                        otRate: number;
+                        transportAmount?: number;
+                    } | null;
+                    transportPercent?: number | null;
+                    transportMultiplier?: number;
+                    transportPerHour?: number;
                     standardMonthlyHours: number;
                     sundayStructuralHours: number;
                     basicHourlyDivisor: number;
@@ -70,17 +83,17 @@ export declare class GuardPayrollRunService {
                     basicSalary: number;
                     basicHourlyRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     normalPay: number;
-                    holidayPay: number;
                     sundayPay: number;
+                    otPay: number;
                     transportPaid: number;
                     siteEarnings: number;
                 })[];
                 normalHours: number;
                 sundayHours: number;
-                holidayHours: number;
+                otHours: number;
                 totalHours: number;
                 standardMonthlyHours: number;
                 percentageOfStandard: number;
@@ -145,11 +158,12 @@ export declare class GuardPayrollRunService {
                 siteId: any;
                 siteName: any;
                 siteCode: any;
+                role: CompensationRole;
                 isPrimary: boolean;
-                compensationAmount: any;
+                compensationAmount: number | null;
                 normalHours: number;
                 sundayHours: number;
-                holidayHours: number;
+                otHours: number;
                 source: string;
             }[];
         }[];
@@ -178,13 +192,14 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
                     otRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     totalHours: number;
                     siteEarnings: number;
                 } | {
@@ -192,10 +207,19 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
-                    transportPercent: number;
+                    rateMode?: "FORMULA" | "MANUAL";
+                    rates?: {
+                        basicHourlyRate: number;
+                        otRate: number;
+                        transportAmount?: number;
+                    } | null;
+                    transportPercent?: number | null;
+                    transportMultiplier?: number;
+                    transportPerHour?: number;
                     standardMonthlyHours: number;
                     sundayStructuralHours: number;
                     basicHourlyDivisor: number;
@@ -206,17 +230,17 @@ export declare class GuardPayrollRunService {
                     basicSalary: number;
                     basicHourlyRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     normalPay: number;
-                    holidayPay: number;
                     sundayPay: number;
+                    otPay: number;
                     transportPaid: number;
                     siteEarnings: number;
                 })[];
                 normalHours: number;
                 sundayHours: number;
-                holidayHours: number;
+                otHours: number;
                 totalHours: number;
                 standardMonthlyHours: number;
                 percentageOfStandard: number;
@@ -272,13 +296,14 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
                     otRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     totalHours: number;
                     siteEarnings: number;
                 } | {
@@ -286,10 +311,19 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
-                    transportPercent: number;
+                    rateMode?: "FORMULA" | "MANUAL";
+                    rates?: {
+                        basicHourlyRate: number;
+                        otRate: number;
+                        transportAmount?: number;
+                    } | null;
+                    transportPercent?: number | null;
+                    transportMultiplier?: number;
+                    transportPerHour?: number;
                     standardMonthlyHours: number;
                     sundayStructuralHours: number;
                     basicHourlyDivisor: number;
@@ -300,17 +334,17 @@ export declare class GuardPayrollRunService {
                     basicSalary: number;
                     basicHourlyRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     normalPay: number;
-                    holidayPay: number;
                     sundayPay: number;
+                    otPay: number;
                     transportPaid: number;
                     siteEarnings: number;
                 })[];
                 normalHours: number;
                 sundayHours: number;
-                holidayHours: number;
+                otHours: number;
                 totalHours: number;
                 standardMonthlyHours: number;
                 percentageOfStandard: number;
@@ -391,13 +425,14 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
                     otRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     totalHours: number;
                     siteEarnings: number;
                 } | {
@@ -405,10 +440,19 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
-                    transportPercent: number;
+                    rateMode?: "FORMULA" | "MANUAL";
+                    rates?: {
+                        basicHourlyRate: number;
+                        otRate: number;
+                        transportAmount?: number;
+                    } | null;
+                    transportPercent?: number | null;
+                    transportMultiplier?: number;
+                    transportPerHour?: number;
                     standardMonthlyHours: number;
                     sundayStructuralHours: number;
                     basicHourlyDivisor: number;
@@ -419,17 +463,17 @@ export declare class GuardPayrollRunService {
                     basicSalary: number;
                     basicHourlyRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     normalPay: number;
-                    holidayPay: number;
                     sundayPay: number;
+                    otPay: number;
                     transportPaid: number;
                     siteEarnings: number;
                 })[];
                 normalHours: number;
                 sundayHours: number;
-                holidayHours: number;
+                otHours: number;
                 totalHours: number;
                 standardMonthlyHours: number;
                 percentageOfStandard: number;
@@ -479,13 +523,14 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
                     otRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     totalHours: number;
                     siteEarnings: number;
                 } | {
@@ -493,10 +538,19 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
-                    transportPercent: number;
+                    rateMode?: "FORMULA" | "MANUAL";
+                    rates?: {
+                        basicHourlyRate: number;
+                        otRate: number;
+                        transportAmount?: number;
+                    } | null;
+                    transportPercent?: number | null;
+                    transportMultiplier?: number;
+                    transportPerHour?: number;
                     standardMonthlyHours: number;
                     sundayStructuralHours: number;
                     basicHourlyDivisor: number;
@@ -507,17 +561,17 @@ export declare class GuardPayrollRunService {
                     basicSalary: number;
                     basicHourlyRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     normalPay: number;
-                    holidayPay: number;
                     sundayPay: number;
+                    otPay: number;
                     transportPaid: number;
                     siteEarnings: number;
                 })[];
                 normalHours: number;
                 sundayHours: number;
-                holidayHours: number;
+                otHours: number;
                 totalHours: number;
                 standardMonthlyHours: number;
                 percentageOfStandard: number;
@@ -567,13 +621,14 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
                     otRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     totalHours: number;
                     siteEarnings: number;
                 } | {
@@ -581,10 +636,19 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
-                    transportPercent: number;
+                    rateMode?: "FORMULA" | "MANUAL";
+                    rates?: {
+                        basicHourlyRate: number;
+                        otRate: number;
+                        transportAmount?: number;
+                    } | null;
+                    transportPercent?: number | null;
+                    transportMultiplier?: number;
+                    transportPerHour?: number;
                     standardMonthlyHours: number;
                     sundayStructuralHours: number;
                     basicHourlyDivisor: number;
@@ -595,17 +659,17 @@ export declare class GuardPayrollRunService {
                     basicSalary: number;
                     basicHourlyRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     normalPay: number;
-                    holidayPay: number;
                     sundayPay: number;
+                    otPay: number;
                     transportPaid: number;
                     siteEarnings: number;
                 })[];
                 normalHours: number;
                 sundayHours: number;
-                holidayHours: number;
+                otHours: number;
                 totalHours: number;
                 standardMonthlyHours: number;
                 percentageOfStandard: number;
@@ -658,13 +722,14 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
                     otRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     totalHours: number;
                     siteEarnings: number;
                 } | {
@@ -672,10 +737,19 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
-                    transportPercent: number;
+                    rateMode?: "FORMULA" | "MANUAL";
+                    rates?: {
+                        basicHourlyRate: number;
+                        otRate: number;
+                        transportAmount?: number;
+                    } | null;
+                    transportPercent?: number | null;
+                    transportMultiplier?: number;
+                    transportPerHour?: number;
                     standardMonthlyHours: number;
                     sundayStructuralHours: number;
                     basicHourlyDivisor: number;
@@ -686,17 +760,17 @@ export declare class GuardPayrollRunService {
                     basicSalary: number;
                     basicHourlyRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     normalPay: number;
-                    holidayPay: number;
                     sundayPay: number;
+                    otPay: number;
                     transportPaid: number;
                     siteEarnings: number;
                 })[];
                 normalHours: number;
                 sundayHours: number;
-                holidayHours: number;
+                otHours: number;
                 totalHours: number;
                 standardMonthlyHours: number;
                 percentageOfStandard: number;
@@ -746,13 +820,14 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
                     otRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     totalHours: number;
                     siteEarnings: number;
                 } | {
@@ -760,10 +835,19 @@ export declare class GuardPayrollRunService {
                     siteId: mongoose.Types.ObjectId;
                     siteName: string;
                     siteCode?: string;
+                    role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                     taxCenter?: string;
                     pensionCenter?: string;
                     compensationAmount: number;
-                    transportPercent: number;
+                    rateMode?: "FORMULA" | "MANUAL";
+                    rates?: {
+                        basicHourlyRate: number;
+                        otRate: number;
+                        transportAmount?: number;
+                    } | null;
+                    transportPercent?: number | null;
+                    transportMultiplier?: number;
+                    transportPerHour?: number;
                     standardMonthlyHours: number;
                     sundayStructuralHours: number;
                     basicHourlyDivisor: number;
@@ -774,17 +858,17 @@ export declare class GuardPayrollRunService {
                     basicSalary: number;
                     basicHourlyRate: number;
                     normalHours: number;
-                    holidayHours: number;
                     sundayHours: number;
+                    otHours: number;
                     normalPay: number;
-                    holidayPay: number;
                     sundayPay: number;
+                    otPay: number;
                     transportPaid: number;
                     siteEarnings: number;
                 })[];
                 normalHours: number;
                 sundayHours: number;
-                holidayHours: number;
+                otHours: number;
                 totalHours: number;
                 standardMonthlyHours: number;
                 percentageOfStandard: number;
@@ -866,16 +950,23 @@ export declare class GuardPayrollRunService {
                 normalPay: number;
                 sundayHours: number;
                 sundayPay: number;
-                holidayHours: number;
-                holidayPay: number;
                 transportPaid: number;
                 siteId: mongoose.Types.ObjectId;
                 siteName: string;
                 siteCode?: string;
+                role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                 taxCenter?: string;
                 pensionCenter?: string;
                 compensationAmount: number;
-                transportPercent: number;
+                rateMode?: "FORMULA" | "MANUAL";
+                rates?: {
+                    basicHourlyRate: number;
+                    otRate: number;
+                    transportAmount?: number;
+                } | null;
+                transportPercent?: number | null;
+                transportMultiplier?: number;
+                transportPerHour?: number;
                 standardMonthlyHours: number;
                 sundayStructuralHours: number;
                 basicHourlyDivisor: number;
@@ -885,6 +976,8 @@ export declare class GuardPayrollRunService {
                 transportFull: number;
                 basicSalary: number;
                 basicHourlyRate: number;
+                otHours: number;
+                otPay: number;
                 siteEarnings: number;
             };
             additionalSites: {
@@ -895,13 +988,14 @@ export declare class GuardPayrollRunService {
                 siteId: mongoose.Types.ObjectId;
                 siteName: string;
                 siteCode?: string;
+                role?: import("../../models/GuardPayrollRecord").CompensationRoleSnapshot;
                 taxCenter?: string;
                 pensionCenter?: string;
                 compensationAmount: number;
                 otRate: number;
                 normalHours: number;
-                holidayHours: number;
                 sundayHours: number;
+                otHours: number;
             }[];
             grossEarnings: number;
         };

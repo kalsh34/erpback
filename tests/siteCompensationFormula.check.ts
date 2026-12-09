@@ -25,7 +25,7 @@ import { SiteStatus, SiteType } from '../src/types';
 const dbName = `guard_comp_check_${Date.now()}`;
 const uri = `mongodb://127.0.0.1:27017/${dbName}`;
 
-const GLOBAL = { transportPercent: 20, standardMonthlyHours: 240, sundayStructuralHours: 32, basicHourlyDivisor: 208 };
+const GLOBAL = { transportMultiplier: 0.25, standardMonthlyHours: 240, sundayStructuralHours: 32, basicHourlyDivisor: 208 };
 const createTx = (SiteCompensationService as any).createTransactional.bind(SiteCompensationService);
 
 let failures = 0;
@@ -77,21 +77,21 @@ async function main() {
   // 4. Per-site formula via the same-day path.
   const withFormula = await createTx({
     siteId: siteAId, compensationAmount: 8000, effectiveFrom: today, userId,
-    formula: { standardMonthlyHours: 200, transportPercent: 25 },
+    formula: { standardMonthlyHours: 200, transportMultiplier: 0.4 },
   });
-  check('same-day formula amendment stores overrides', withFormula.formula?.standardMonthlyHours === 200 && withFormula.formula?.transportPercent === 25);
+  check('same-day formula amendment stores overrides', withFormula.formula?.standardMonthlyHours === 200 && withFormula.formula?.transportMultiplier === 0.4);
   check('formula path also keeps an audit entry', withFormula.changeHistory.length === 2);
 
   // 5. Resolved formula falls back to global defaults for missing values.
   const resolvedA = await SiteCompensationService.formulaFor(withFormula);
-  check('per-site override wins', resolvedA.standardMonthlyHours === 200 && resolvedA.transportPercent === 25);
+  check('per-site override wins', resolvedA.standardMonthlyHours === 200 && resolvedA.transportMultiplier === 0.4);
   check('unset values fall back to global config', resolvedA.sundayStructuralHours === GLOBAL.sundayStructuralHours && resolvedA.basicHourlyDivisor === GLOBAL.basicHourlyDivisor);
   const rowB = await createTx({ siteId: siteBId, compensationAmount: 12000, effectiveFrom: today, userId });
   const resolvedB = await SiteCompensationService.formulaFor(rowB);
   check('site without overrides resolves to pure global config', JSON.stringify(resolvedB) === JSON.stringify(GLOBAL));
 
   // 6. Engine honours per-site formula.
-  const siteCalc = computePrimarySite({ siteId: siteAId, compensationAmount: 8000, hours: { normalHours: 10, sundayHours: 0, otHours: 0 }, formula: { standardMonthlyHours: 200, transportPercent: 25 } }, GLOBAL);
+  const siteCalc = computePrimarySite({ siteId: siteAId, compensationAmount: 8000, hours: { normalHours: 10, sundayHours: 0, otHours: 0 }, formula: { standardMonthlyHours: 200, transportMultiplier: 0.4 } }, GLOBAL);
   check('engine OT rate uses the per-site divisor (8000/200)', siteCalc.otRate === 40);
   const defaultCalc = computePrimarySite({ siteId: siteBId, compensationAmount: 12000, hours: { normalHours: 10, sundayHours: 0, otHours: 0 } }, GLOBAL);
   check('engine default divisor unchanged (12000/240)', defaultCalc.otRate === 50);
@@ -132,7 +132,7 @@ async function main() {
   const strays = await GuardSiteCompensation.find({ siteId: siteBId, isCurrent: true });
   check('stray duplicate current injected (legacy simulation)', strays.length === 2);
   const all = await SiteCompensationService.listAll({ siteId: siteAId });
-  check('listAll returns resolved formula for each row', Array.isArray(all) && all.length === 2 && (all[1] as any).formula.transportPercent === 25);
+  check('listAll returns resolved formula for each row', Array.isArray(all) && all.length === 2 && (all[1] as any).formula.transportMultiplier === 0.4);
   const healed = await createTx({ siteId: siteBId, compensationAmount: 12500, effectiveFrom: today, userId });
   check('create retires the stray duplicate current rate', healed.compensationAmount === 12500);
   const currentsAfterHeal = await GuardSiteCompensation.find({ siteId: siteBId, isCurrent: true });
@@ -231,16 +231,15 @@ async function main() {
   const manual = await createTx({
     siteId: manualSiteId,
     rateMode: 'MANUAL',
-    rates: { basicHourlyRate: 26.5, otRate: 32, transportAmount: 800 },
+    rates: { basicHourlyRate: 26.5, otRate: 32 },
     compensationAmount: 50000, // deliberately wrong — must be ignored
     effectiveFrom: today,
     userId,
   });
   check('manual row stores the entered prices', manual.rateMode === 'MANUAL'
     && manual.rates?.basicHourlyRate === 26.5
-    && manual.rates?.otRate === 32
-    && manual.rates?.transportAmount === 800);
-  check('manual row derives the monthly value (26.5×208 + 800 + 32×32)', manual.compensationAmount === 7336, String(manual.compensationAmount));
+    && manual.rates?.otRate === 32);
+  check('manual row derives the monthly value (26.5×208 + 32×32)', manual.compensationAmount === 6536, String(manual.compensationAmount));
 
   const manualCalc = computePrimarySite({
     siteId: manualSiteId,
@@ -249,7 +248,7 @@ async function main() {
     rates: manual.rates,
     hours: { normalHours: 200, sundayHours: 24, otHours: 0 },
   }, GLOBAL);
-  check('engine pays the entered rates (normal 5300 · Sunday 768 · transport 800)', manualCalc.normalPay === 5300 && manualCalc.sundayPay === 768 && manualCalc.transportPaid === 800);
+  check('engine pays the entered rates (normal 5300 · Sunday 768 · transport 200h×6.625)', manualCalc.normalPay === 5300 && manualCalc.sundayPay === 768 && manualCalc.transportPaid === 1325);
 
   // Every price is required — a half-entered rate card is refused, not guessed.
   let partialMessage = '';

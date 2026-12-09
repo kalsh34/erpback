@@ -48,7 +48,7 @@ const guardMonthlyHoursSchema = new mongoose_1.Schema({
             message: 'Hours support at most 2 decimal places',
         },
     },
-    holidayHours: {
+    sundayHours: {
         type: Number,
         default: 0,
         min: [0, 'Hours cannot be negative'],
@@ -57,7 +57,7 @@ const guardMonthlyHoursSchema = new mongoose_1.Schema({
             message: 'Hours support at most 2 decimal places',
         },
     },
-    sundayHours: {
+    otHours: {
         type: Number,
         default: 0,
         min: [0, 'Hours cannot be negative'],
@@ -73,13 +73,13 @@ const guardMonthlyHoursSchema = new mongoose_1.Schema({
     changeHistory: [{
             previous: {
                 normalHours: { type: Number, default: 0 },
-                holidayHours: { type: Number, default: 0 },
                 sundayHours: { type: Number, default: 0 },
+                otHours: { type: Number, default: 0 },
             },
             new: {
-                normalHours: { type: Number, required: true },
-                holidayHours: { type: Number, required: true },
-                sundayHours: { type: Number, required: true },
+                normalHours: { type: Number, required: true, default: 0 },
+                sundayHours: { type: Number, required: true, default: 0 },
+                otHours: { type: Number, required: true, default: 0 },
             },
             reason: { type: String, trim: true },
             changedBy: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User', required: true },

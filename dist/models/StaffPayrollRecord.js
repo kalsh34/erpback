@@ -56,6 +56,13 @@ const staffPayrollRecordSchema = new mongoose_1.Schema({
         accountNumber: { type: String },
     },
     overtimeAmount: { type: Number, required: true, min: 0 },
+    otBreakdown: [{
+            type: { type: String, required: true },
+            hours: { type: Number, default: null },
+            hourlyRate: { type: Number, default: null },
+            multiplier: { type: Number, default: null },
+            amount: { type: Number, required: true },
+        }],
     bonusAmount: { type: Number, required: true, min: 0 },
     grossEarnings: { type: Number, required: true },
     taxableEarnings: { type: Number, required: true },

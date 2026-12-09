@@ -2,11 +2,15 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.StaffPayrollEntriesService = void 0;
 const StaffPayrollEntries_1 = require("../../models/StaffPayrollEntries");
+const staffPayrollConfig_service_1 = require("./staffPayrollConfig.service");
+const StaffPayrollConfig_1 = require("../../models/StaffPayrollConfig");
 const Employee_1 = require("../../models/Employee");
+const Contract_1 = require("../../models/Contract");
 const types_1 = require("../../types");
 const ApiError_1 = require("../../common/ApiError");
 const AuditService_1 = require("../../core/audit/AuditService");
 const types_2 = require("../../types");
+const round2 = (n) => Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
 function assertStaffEmployee(employeeId) {
     return Employee_1.Employee.findById(employeeId).then((e) => {
         if (!e)
@@ -39,17 +43,65 @@ class StaffPayrollEntriesService {
             .sort({ periodKey: -1, 'employeeId.employeeCode': 1 })
             .limit(500);
     }
+    /**
+     * Save overtime for one employee, month and TYPE.
+     *   • hours + type      → amount = hours × hourly rate × type multiplier
+     *   • amountOverride    → pay exactly this amount (type MANUAL)
+     *   • legacy amount     → stored as it is, no type (old clients keep working)
+     * The hourly rate is the employee's contract wage divided by the standard
+     * monthly hours, so two staff with different wages are paid differently for
+     * the same overtime.
+     */
     static async saveOvertime(input, userId, auditCtx) {
         assertPeriodKey(input.periodKey);
         if (!input.employeeId)
             throw ApiError_1.ApiError.badRequest('employeeId is required');
-        if (typeof input.amount !== 'number' || input.amount < 0)
-            throw ApiError_1.ApiError.badRequest('amount must be a non-negative number');
         const employee = await assertStaffEmployee(input.employeeId);
-        const doc = await StaffPayrollEntries_1.StaffOvertimeEntry.findOneAndUpdate({ employeeId: input.employeeId, periodKey: input.periodKey, status: types_2.DeductionStatus.ACTIVE }, {
+        const cfg = await staffPayrollConfig_service_1.StaffPayrollConfigService.getNumbers();
+        const requestedType = (input.type || '').trim();
+        if (requestedType && !(requestedType in StaffPayrollConfig_1.DEFAULT_STAFF_OT_MULTIPLIERS)) {
+            throw ApiError_1.ApiError.badRequest(`Unknown overtime type "${requestedType}"`);
+        }
+        const type = requestedType || StaffPayrollConfig_1.StaffOvertimeType.MANUAL;
+        const hours = input.hours === undefined || input.hours === null ? null : Number(input.hours);
+        if (hours !== null && (!Number.isFinite(hours) || hours < 0)) {
+            throw ApiError_1.ApiError.badRequest('hours must be a non-negative number');
+        }
+        const override = input.amountOverride === undefined || input.amountOverride === null
+            ? null
+            : Number(input.amountOverride);
+        if (override !== null && (!Number.isFinite(override) || override < 0)) {
+            throw ApiError_1.ApiError.badRequest('amountOverride must be a non-negative number');
+        }
+        const contract = await Contract_1.Contract.findOne({ employeeId: input.employeeId, status: 'ACTIVE' }).sort({ contractStartDate: -1 });
+        const wage = Number(contract?.wage) || 0;
+        const hourlyRate = wage > 0 ? round2(wage / cfg.standardMonthlyHours) : null;
+        const multiplier = cfg.overtimeMultipliers[type] ?? 1;
+        let amount;
+        if (override !== null) {
+            amount = round2(override);
+        }
+        else if (hours !== null && hourlyRate !== null && type !== StaffPayrollConfig_1.StaffOvertimeType.MANUAL) {
+            amount = round2(hours * hourlyRate * multiplier);
+        }
+        else if (typeof input.amount === 'number' && Number.isFinite(input.amount) && input.amount >= 0) {
+            // A typed amount with no hours: pay exactly that.
+            amount = round2(input.amount);
+        }
+        else if (hours !== null && hours === 0) {
+            amount = 0;
+        }
+        else {
+            throw ApiError_1.ApiError.badRequest('Enter overtime hours (with a type) or an amount');
+        }
+        const doc = await StaffPayrollEntries_1.StaffOvertimeEntry.findOneAndUpdate({ employeeId: input.employeeId, periodKey: input.periodKey, type, status: types_2.DeductionStatus.ACTIVE }, {
             $set: {
-                amount: input.amount,
-                hours: input.hours ?? null,
+                type,
+                hours,
+                hourlyRate,
+                multiplier,
+                amountOverride: override,
+                amount,
                 notes: input.notes?.trim() || undefined,
                 createdBy: userId,
             },
@@ -59,7 +111,7 @@ class StaffPayrollEntriesService {
             action: 'STAFF_OVERTIME_SAVE',
             entity: 'StaffOvertimeEntry',
             entityId: doc._id.toString(),
-            newValues: { employeeId: input.employeeId, periodKey: input.periodKey, amount: input.amount, hours: input.hours ?? null },
+            newValues: { employeeId: input.employeeId, periodKey: input.periodKey, type, hours, hourlyRate, multiplier, amount },
             ipAddress: auditCtx?.ip,
             userAgent: auditCtx?.ua,
         });

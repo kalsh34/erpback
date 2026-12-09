@@ -25,7 +25,9 @@ export declare enum Gender {
 }
 export declare enum GuardPosition {
     GUARD = "GUARD",
-    SITE_LEADER = "SITE_LEADER"
+    SITE_LEADER = "SITE_LEADER",
+    SHIFT_LEADER = "SHIFT_LEADER",
+    SUPERVISOR = "SUPERVISOR"
 }
 export declare enum EmploymentType {
     PERMANENT = "PERMANENT",
@@ -192,6 +194,9 @@ export declare const PERMISSIONS: {
     readonly GUARD_ATTENDANCE_MANAGE: "guard-attendance.manage";
     readonly GUARD_ATTENDANCE_FUTURE: "guard-attendance.future";
     readonly GUARD_ATTENDANCE_SELF: "guard-attendance.self";
+    readonly SOS_RAISE: "sos.raise";
+    readonly SOS_READ: "sos.read";
+    readonly SOS_MANAGE: "sos.manage";
     readonly STAFF_ATTENDANCE_MANAGE: "staff-attendance.manage";
     readonly GUARD_PAYROLL_READ: "guard-payroll.read";
     readonly GUARD_PAYROLL_RATES: "guard-payroll.rates";
@@ -252,6 +257,7 @@ export declare const PERMISSIONS: {
     readonly SERVICE_MANAGE: "service.manage";
     readonly PROFORMA_ISSUE: "proforma.issue";
     readonly PROFORMA_DISCOUNT: "proforma.discount";
+    readonly ASSISTANT_USE: "assistant.use";
 };
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
 /**

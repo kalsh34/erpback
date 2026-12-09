@@ -26,6 +26,7 @@ export interface ParsedGuardRow {
     warnings: string[];
 }
 export interface ImportPreviewResponse {
+    sheetName?: string;
     summary: {
         totalRows: number;
         readyCount: number;

@@ -2,7 +2,8 @@ import mongoose, { Document } from 'mongoose';
 export interface IPrimarySiteAssignment extends Document {
     guardId: mongoose.Types.ObjectId;
     siteId: mongoose.Types.ObjectId;
-    role: 'GUARD' | 'SUPERVISOR';
+    /** The post the guard works at this site. */
+    role: 'GUARD' | 'SITE_LEADER' | 'SHIFT_LEADER' | 'SUPERVISOR';
     /** Explicit primary-site flag — never inferred from array order. Exactly one
      *  current assignment per guard carries true (kept in sync with homeSiteId). */
     isPrimary: boolean;

@@ -2,16 +2,31 @@ import mongoose, { Schema, Document } from 'mongoose';
 import { DeductionStatus } from '../types';
 
 /**
- * STAFF OVERTIME ENTRY — overtime pay entered per staff employee for one
- * payroll month. The amount (ETB) is what enters Gross and Taxable earnings;
- * `hours` is an optional reference field only. Amount entries are upserted per
- * employee+period, so re-entering for the same month replaces the value.
+ * STAFF OVERTIME ENTRY — overtime pay per staff employee, per payroll month AND
+ * per overtime type. The paid `amount` (ETB) enters Gross and Taxable earnings.
+ *
+ * Types carry their own multiplier, so pay = hours × hourly rate × multiplier:
+ *   hourly rate = contract wage / standard monthly hours (208)
+ *   multiplier  = StaffPayrollConfig.overtimeMultipliers[type]
+ * `amountOverride` lets the payroll officer pay a typed amount for an exception
+ * (type MANUAL). Rows written before types existed have no type and no hours;
+ * their stored `amount` is used as it is.
+ * One entry exists per employee + period + type.
  */
 export interface IStaffOvertimeEntry extends Document {
   employeeId: mongoose.Types.ObjectId;
   periodKey: string; // "YYYY-MM"
-  amount: number;
+  /** Kind of overtime; MANUAL = a typed amount. */
+  type?: string;
+  /** Hours worked at this overtime type. */
   hours?: number | null;
+  /** Hourly rate used (contract wage / standard monthly hours). */
+  hourlyRate?: number | null;
+  /** Multiplier applied to the hourly rate for this type. */
+  multiplier?: number | null;
+  /** The payroll officer typed this amount instead of the computed one. */
+  amountOverride?: number | null;
+  amount: number;
   notes?: string;
   status: DeductionStatus;
   createdBy?: mongoose.Types.ObjectId;
@@ -43,13 +58,17 @@ const entryBase = {
 const staffOvertimeEntrySchema = new Schema<IStaffOvertimeEntry>(
   {
     ...entryBase,
-    amount: { type: Number, required: true, min: 0 },
+    type: { type: String, default: 'MANUAL' },
     hours: { type: Number, default: null, min: 0 },
+    hourlyRate: { type: Number, default: null, min: 0 },
+    multiplier: { type: Number, default: null, min: 0 },
+    amountOverride: { type: Number, default: null, min: 0 },
+    amount: { type: Number, required: true, min: 0 },
     notes: { type: String, trim: true },
   },
   { timestamps: true }
 );
-staffOvertimeEntrySchema.index({ employeeId: 1, periodKey: 1, status: 1 });
+staffOvertimeEntrySchema.index({ employeeId: 1, periodKey: 1, type: 1, status: 1 });
 
 const staffBonusSchema = new Schema<IStaffBonus>(
   {

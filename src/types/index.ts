@@ -34,6 +34,8 @@ export enum Gender {
 export enum GuardPosition {
   GUARD = 'GUARD',
   SITE_LEADER = 'SITE_LEADER',
+  SHIFT_LEADER = 'SHIFT_LEADER',
+  SUPERVISOR = 'SUPERVISOR',
 }
 
 export enum EmploymentType {
@@ -301,6 +303,10 @@ export const PERMISSIONS = {
   // as explicit role defaults (see ROLE_PERMISSIONS).
   PROFORMA_ISSUE: 'proforma.issue',
   PROFORMA_DISCOUNT: 'proforma.discount',
+
+  // AI assistant — read-only natural-language questions over the ERP data.
+  // No existing route checks this value, so adding it cannot widen access.
+  ASSISTANT_USE: 'assistant.use',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -431,6 +437,14 @@ export const MODULE_ACCESS: { key: string; label: string; permissions: Permissio
       PERMISSIONS.SERVICE_MANAGE,
     ],
   },
+  // AI Assistant module is switched off for now, so it is not offered in the
+  // Settings permission editor. PERMISSIONS.ASSISTANT_USE stays defined because
+  // modules/assistant/assistant.routes.ts still uses it.
+  // {
+  //   key: 'assistant',
+  //   label: 'AI Assistant',
+  //   permissions: [PERMISSIONS.ASSISTANT_USE],
+  // },
 ];
 
 export const MODULE_ACCESS_KEYS = MODULE_ACCESS.map((m) => m.key);
@@ -444,6 +458,7 @@ export const MODULE_ACCESS_KEYS = MODULE_ACCESS.map((m) => m.key);
 
 export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
   [UserRole.SUPER_ADMIN]: [
+    PERMISSIONS.ASSISTANT_USE,
     PERMISSIONS.USER_READ,
     PERMISSIONS.USER_CREATE,
     PERMISSIONS.USER_UPDATE,
@@ -527,6 +542,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     PERMISSIONS.SOS_MANAGE,
   ],
   [UserRole.SYSTEM_ADMIN]: [
+    PERMISSIONS.ASSISTANT_USE,
     PERMISSIONS.USER_CREATE,
     PERMISSIONS.USER_UPDATE,
     PERMISSIONS.USER_READ,

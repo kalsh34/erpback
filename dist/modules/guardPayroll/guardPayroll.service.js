@@ -10,7 +10,7 @@ class GuardPayrollService {
             message: 'Guard payroll is being rebuilt with its own system. Calculation logic is pending definition.',
             inputs: [
                 'GuardAttendanceRecord (daily hours per site)',
-                'GuardMonthlyHours (normal / holiday / sunday totals)',
+                'GuardMonthlyHours (normal / sunday / OT totals)',
                 'PrimarySiteAssignment (hourly rates)',
             ],
         };

@@ -39,6 +39,10 @@ router.get('/runs/:id/export/pension', authorize(READ), StaffPayrollController.e
 router.get('/records/:id', authorize(READ), StaffPayrollController.getRecord);
 router.get('/records/:id/payslip', authorize(READ), StaffPayrollController.getPayslip);
 
+// Staff overtime constants: standard monthly hours + one multiplier per OT type.
+router.get('/config', authorize(READ), StaffPayrollController.getConfig);
+router.put('/config', authorize(RATES), StaffPayrollController.updateConfig);
+
 // Overtime (enters Gross and Taxable earnings) and bonus (outside the formula).
 router.get('/overtime', authorize(READ), StaffPayrollController.listOvertime);
 router.post('/overtime', authorize(ENTER_OT), StaffPayrollController.saveOvertime);

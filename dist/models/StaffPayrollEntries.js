@@ -44,11 +44,15 @@ const entryBase = {
 };
 const staffOvertimeEntrySchema = new mongoose_1.Schema({
     ...entryBase,
-    amount: { type: Number, required: true, min: 0 },
+    type: { type: String, default: 'MANUAL' },
     hours: { type: Number, default: null, min: 0 },
+    hourlyRate: { type: Number, default: null, min: 0 },
+    multiplier: { type: Number, default: null, min: 0 },
+    amountOverride: { type: Number, default: null, min: 0 },
+    amount: { type: Number, required: true, min: 0 },
     notes: { type: String, trim: true },
 }, { timestamps: true });
-staffOvertimeEntrySchema.index({ employeeId: 1, periodKey: 1, status: 1 });
+staffOvertimeEntrySchema.index({ employeeId: 1, periodKey: 1, type: 1, status: 1 });
 const staffBonusSchema = new mongoose_1.Schema({
     ...entryBase,
     amount: { type: Number, required: true, min: 0 },

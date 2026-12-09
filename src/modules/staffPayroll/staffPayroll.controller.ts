@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
 import { StaffPayrollRunService } from './staffPayrollRun.service';
 import { StaffPayrollEntriesService } from './staffPayrollEntries.service';
+import { StaffPayrollConfigService } from './staffPayrollConfig.service';
 import { StaffPayrollRun } from '../../models/StaffPayrollRun';
 import { StaffPayrollRecord } from '../../models/StaffPayrollRecord';
 import { ApiError } from '../../common/ApiError';
@@ -152,6 +153,23 @@ export class StaffPayrollController {
   static async payRun(req: Request, res: Response, next: NextFunction) {
     try {
       res.json({ success: true, data: await StaffPayrollRunService.markPaid(req.params.id, req.body?.paymentRef, userId(req), auditCtx(req)) });
+    } catch (error) { next(error); }
+  }
+
+  // ── Config (standard hours + overtime multipliers) ─────────────────
+  static async getConfig(_req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json({ success: true, data: await StaffPayrollConfigService.get() });
+    } catch (error) { next(error); }
+  }
+
+  static async updateConfig(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { standardMonthlyHours, overtimeMultipliers } = req.body || {};
+      res.json({
+        success: true,
+        data: await StaffPayrollConfigService.update({ standardMonthlyHours, overtimeMultipliers, userId: userId(req) }),
+      });
     } catch (error) { next(error); }
   }
 

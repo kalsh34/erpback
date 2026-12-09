@@ -14,6 +14,10 @@ import bcrypt from 'bcryptjs';
 import { AuditService } from '../../../core/audit/AuditService';
 import { eventBus } from '../../../core/events/EventBus';
 
+/** Posts a guard can hold at a site; each one has its own pay tier in site compensation. */
+export const ASSIGNABLE_POSTS = ['GUARD', 'SITE_LEADER', 'SHIFT_LEADER', 'SUPERVISOR'] as const;
+export type AssignablePost = (typeof ASSIGNABLE_POSTS)[number];
+
 let _supportsTransactions: boolean | null = null;
 
 async function supportsTransactions(): Promise<boolean> {
@@ -76,13 +80,13 @@ export class GuardService {
     }
   }
 
-  static async assignSite(data: { guardId: string; siteId: string; effectiveFrom?: string; role?: 'GUARD' | 'SUPERVISOR' }, auditCtx?: { userId: string; ip?: string; ua?: string }) {
+  static async assignSite(data: { guardId: string; siteId: string; effectiveFrom?: string; role?: AssignablePost }, auditCtx?: { userId: string; ip?: string; ua?: string }) {
     return payrollTransaction(async () => {
       await Employee.updateOne({ _id: data.guardId }, { $inc: { __v: 1 } });
       return this.assignSiteTransactional(data, auditCtx);
     });
   }
-  private static async assignSiteTransactional(data: { guardId: string; siteId: string; effectiveFrom?: string; role?: 'GUARD' | 'SUPERVISOR' }, auditCtx?: { userId: string; ip?: string; ua?: string }) {
+  private static async assignSiteTransactional(data: { guardId: string; siteId: string; effectiveFrom?: string; role?: AssignablePost }, auditCtx?: { userId: string; ip?: string; ua?: string }) {
     const employee = await Employee.findById(data.guardId);
     if (!employee) throw ApiError.notFound('Guard not found');
     if (employee.category !== EmployeeCategory.GUARD) throw ApiError.badRequest('Employee is not a guard');
@@ -104,7 +108,10 @@ export class GuardService {
       throw ApiError.conflict('A primary assignment already covers today. Correct its effective dates before adding another primary.');
     }
     // The roster position is the default post; an explicit role in the request wins.
-    const role: 'GUARD' | 'SUPERVISOR' = data.role || (profile?.position === GuardPosition.SITE_LEADER ? 'SUPERVISOR' : 'GUARD');
+    const defaultPost: AssignablePost = profile?.position && profile.position !== GuardPosition.GUARD
+      ? (profile.position as AssignablePost)
+      : 'GUARD';
+    const role: AssignablePost = data.role || defaultPost;
     const assignment = await PrimarySiteAssignment.create({
       guardId: data.guardId, siteId: data.siteId, role,
       isPrimary,
@@ -187,11 +194,11 @@ export class GuardService {
   }
 
   /** Explicit correction preserves IDs and requires a reason; never deletes history. */
-  static async correctAssignment(assignmentId: string, input: { effectiveFrom: string; effectiveTo?: string | null; isPrimary: boolean; role?: 'GUARD' | 'SUPERVISOR'; reason: string }, auditCtx: { userId: string; ip?: string; ua?: string }) {
+  static async correctAssignment(assignmentId: string, input: { effectiveFrom: string; effectiveTo?: string | null; isPrimary: boolean; role?: AssignablePost; reason: string }, auditCtx: { userId: string; ip?: string; ua?: string }) {
     if (!input.reason?.trim()) throw ApiError.badRequest('A reason is required for assignment history correction.');
     if (typeof input.isPrimary !== 'boolean') throw ApiError.badRequest('Specify whether this assignment is primary.');
-    if (input.role !== undefined && input.role !== 'GUARD' && input.role !== 'SUPERVISOR') {
-      throw ApiError.badRequest('Role must be GUARD or SUPERVISOR.');
+    if (input.role !== undefined && !(ASSIGNABLE_POSTS as readonly string[]).includes(input.role)) {
+      throw ApiError.badRequest(`Post must be one of ${ASSIGNABLE_POSTS.join(', ')}.`);
     }
     const parse = (value: string) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw ApiError.badRequest('Assignment dates must use YYYY-MM-DD.');
@@ -237,11 +244,13 @@ export class GuardService {
    */
   static async changeAssignmentRole(
     assignmentId: string,
-    input: { role?: 'GUARD' | 'SUPERVISOR'; effectiveFrom?: string; reason?: string },
+    input: { role?: AssignablePost; effectiveFrom?: string; reason?: string },
     auditCtx: { userId: string; ip?: string; ua?: string }
   ) {
     if (!input.reason?.trim()) throw ApiError.badRequest('A reason is required for a role change.');
-    if (input.role !== 'GUARD' && input.role !== 'SUPERVISOR') throw ApiError.badRequest('Role must be GUARD or SUPERVISOR.');
+    if (!input.role || !(ASSIGNABLE_POSTS as readonly string[]).includes(input.role)) {
+      throw ApiError.badRequest(`Post must be one of ${ASSIGNABLE_POSTS.join(', ')}.`);
+    }
     const rawDate = input.effectiveFrom;
     if (!rawDate || !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) throw ApiError.badRequest('Effective date must use YYYY-MM-DD.');
     const effectiveFrom = new Date(`${rawDate}T00:00:00.000Z`);
@@ -258,9 +267,9 @@ export class GuardService {
       if (!row) throw ApiError.notFound('Assignment not found');
       if (!row.isCurrent) throw ApiError.conflict('This assignment is already closed. Use the audited history correction to change its role.');
 
-      const oldRole: 'GUARD' | 'SUPERVISOR' = row.role === 'SUPERVISOR' ? 'SUPERVISOR' : 'GUARD';
+      const oldRole: AssignablePost = (ASSIGNABLE_POSTS as readonly string[]).includes(row.role) ? (row.role as AssignablePost) : 'GUARD';
       if (oldRole === newRole) {
-        throw ApiError.conflict(`This assignment is already the ${newRole === 'SUPERVISOR' ? 'site leader' : 'guard'} role from ${assignmentDay(row.effectiveFrom)}.`);
+        throw ApiError.conflict(`This assignment is already the ${newRole.replace('_', ' ').toLowerCase()} post from ${assignmentDay(row.effectiveFrom)}.`);
       }
       if (assignmentDay(effectiveFrom) < assignmentDay(row.effectiveFrom)) {
         throw ApiError.badRequest('The role change cannot start before the assignment itself. Use the audited history correction for a backdated fix.');
@@ -307,7 +316,7 @@ export class GuardService {
       if (result.isPrimary) {
         await GuardProfile.updateOne(
           { employeeId: result.guardId },
-          { $set: { position: newRole === 'SUPERVISOR' ? GuardPosition.SITE_LEADER : GuardPosition.GUARD } }
+          { $set: { position: newRole === 'GUARD' ? GuardPosition.GUARD : (newRole as unknown as GuardPosition) } }
         );
       }
 

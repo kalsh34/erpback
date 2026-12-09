@@ -34,6 +34,9 @@ router.get('/compensations', authorize(READ), GuardPayrollController.listCompens
 router.post('/compensations', authorize(RATES), GuardPayrollController.createCompensation);
 router.patch('/compensations/:id', authorize(RATES), GuardPayrollController.updateCompensation);
 router.delete('/compensations/:id', authorize(RATES), GuardPayrollController.deleteCompensation);
+// Fill in the five rate tiers (male guard, female guard, site/shift leader, supervisor)
+// for every active site, copying the site's current guard rate. Safe to re-run.
+router.post('/compensations/seed-tiers', authorize(RATES), GuardPayrollController.seedCompensationTiers);
 
 // Runs: calculate, lifecycle, history.
 router.get('/', authorize(READ), GuardPayrollController.list);

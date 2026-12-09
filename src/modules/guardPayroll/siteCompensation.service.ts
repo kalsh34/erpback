@@ -31,15 +31,37 @@ const round4 = (n: number) => Math.round(n * 10000) / 10000;
  */
 const EDITABLE_RUN_STATUSES = [PayrollRecordStatus.DRAFT, PayrollRecordStatus.CALCULATED, PayrollRecordStatus.RETURNED];
 
-/** Map key for one rate tier: "siteId:GUARD" / "siteId:SUPERVISOR". */
+/** Map key for one rate tier: "siteId:GUARD_MALE" / "siteId:SITE_LEADER". */
 export const compensationKey = (siteId: string, role: CompensationRole) => `${siteId}:${role}`;
 
-/** Rows written before role tiers existed carry no role and belong to the guard tier. */
+/** A post is what the guard DOES at the site; the gender splits the guard post. */
+export type Post = 'GUARD' | 'SITE_LEADER' | 'SHIFT_LEADER' | 'SUPERVISOR';
+export const POSTS: Post[] = ['GUARD', 'SITE_LEADER', 'SHIFT_LEADER', 'SUPERVISOR'];
+
+/** Assignment post. Legacy 'SUPERVISOR' rows keep their own tier. */
+export const normalizePost = (role?: string | null): Post => {
+  if (role === undefined || role === null || role === '') return 'GUARD';
+  if ((POSTS as string[]).includes(role)) return role as Post;
+  throw ApiError.badRequest(`Unknown post "${role}" — expected ${POSTS.join(' or ')}`);
+};
+
+/** Stored compensation role → tier. Old 'GUARD' rows price the male-guard post. */
 export const normalizeCompensationRole = (role?: string | null): CompensationRole => {
-  if (role === undefined || role === null || role === '') return DEFAULT_COMPENSATION_ROLE;
+  if (role === undefined || role === null || role === '' || role === 'GUARD') return DEFAULT_COMPENSATION_ROLE;
   if ((COMPENSATION_ROLES as string[]).includes(role)) return role as CompensationRole;
   throw ApiError.badRequest(`Unknown compensation role "${role}" — expected ${COMPENSATION_ROLES.join(' or ')}`);
 };
+
+/**
+ * Tiers that can price one post, best first. The guard post splits by gender;
+ * a guard with no gender set (or a site with only one guard rate) falls back to
+ * the other guard tier, and the caller records a warning.
+ */
+export function tierCandidates(post: Post, gender?: string | null): CompensationRole[] {
+  if (post !== 'GUARD') return [post];
+  if (gender === 'FEMALE') return ['GUARD_FEMALE', 'GUARD_MALE'];
+  return ['GUARD_MALE', 'GUARD_FEMALE'];
+}
 
 /** Rows written before rate modes existed price from the agreed amount. */
 export const normalizeRateMode = (mode?: string | null): RateMode => {
@@ -54,7 +76,7 @@ export const normalizeRateMode = (mode?: string | null): RateMode => {
  */
 function normalizeDirectRates(rates?: ISiteDirectRates | null): ISiteDirectRates {
   if (!rates) {
-    throw ApiError.badRequest('Entered rates need a normal hour rate, an OT rate and a transport amount');
+    throw ApiError.badRequest('Entered rates need a normal hour rate and an OT rate');
   }
   const read = (key: keyof ISiteDirectRates, label: string, allowZero: boolean): number => {
     const raw = (rates as any)[key];
@@ -71,13 +93,19 @@ function normalizeDirectRates(rates?: ISiteDirectRates | null): ISiteDirectRates
   return {
     basicHourlyRate: round4(read('basicHourlyRate', 'a normal hour rate', false)),
     otRate: round4(read('otRate', 'an OT rate', false)),
-    transportAmount: round2(read('transportAmount', 'a transport amount', true)),
   };
 };
 
+const TIER_LABELS: Record<CompensationRole, string> = {
+  GUARD_MALE: 'male guard rate',
+  GUARD_FEMALE: 'female guard rate',
+  SITE_LEADER: 'site leader rate',
+  SHIFT_LEADER: 'shift leader rate',
+  SUPERVISOR: 'supervisor rate',
+};
+
 /** Human label used in payroll blockers and readiness rows. */
-export const tierLabel = (role: CompensationRole) =>
-  role === 'SUPERVISOR' ? 'site-leader rate' : 'guard rate';
+export const tierLabel = (role: CompensationRole) => TIER_LABELS[role] || 'rate';
 
 /**
  * SITE COMPENSATION SERVICE — effective-dated agreed compensation per site AND
@@ -92,17 +120,47 @@ export class SiteCompensationService {
   static async formulaFor(row: IGuardSiteCompensation): Promise<ISiteFormulaOverride> {
     const global = await GuardPayrollConfigService.getNumbers();
     return {
-      transportPercent: row.formula?.transportPercent ?? global.transportPercent,
+      transportMultiplier: row.formula?.transportMultiplier ?? global.transportMultiplier,
       standardMonthlyHours: row.formula?.standardMonthlyHours ?? global.standardMonthlyHours,
       sundayStructuralHours: row.formula?.sundayStructuralHours ?? global.sundayStructuralHours,
       basicHourlyDivisor: row.formula?.basicHourlyDivisor ?? global.basicHourlyDivisor,
     };
   }
 
+  /**
+   * Choose the rate row that pays one assignment. Returns the tier actually
+   * used plus a warning when the exact tier (gender) was not configured.
+   */
+  static pickTier(
+    postValue: string | null | undefined,
+    gender: string | null | undefined,
+    rows: Map<string, IGuardSiteCompensation>,
+    siteId: string
+  ): { role: CompensationRole | null; compensation?: IGuardSiteCompensation; warning?: string } {
+    const post = normalizePost(postValue);
+    const candidates = tierCandidates(post, gender);
+    for (let i = 0; i < candidates.length; i++) {
+      const row = rows.get(compensationKey(siteId, candidates[i]));
+      if (!row) continue;
+      if (i === 0) return { role: candidates[i], compensation: row };
+      const why = post !== 'GUARD'
+        ? ''
+        : !gender
+          ? 'Gender is not set for this guard'
+          : `No ${tierLabel(candidates[0])} is configured`;
+      return {
+        role: candidates[i],
+        compensation: row,
+        warning: `${why} — paid the ${tierLabel(candidates[i])} of this site. Set the gender or configure the missing rate.`,
+      };
+    }
+    return { role: null };
+  }
+
   /** Batched per-row formula numbers: Map<"siteId:role", ISiteFormulaOverride>. */
   static async formulaForSites(rows: IGuardSiteCompensation[]): Promise<Map<string, ISiteFormulaOverride>> {
     const needsGlobal = rows.some((r) =>
-      r.formula?.transportPercent === undefined ||
+      r.formula?.transportMultiplier === undefined ||
       r.formula?.standardMonthlyHours === undefined ||
       r.formula?.sundayStructuralHours === undefined ||
       r.formula?.basicHourlyDivisor === undefined);
@@ -110,7 +168,7 @@ export class SiteCompensationService {
     const result = new Map<string, ISiteFormulaOverride>();
     for (const row of rows) {
       result.set(compensationKey(row.siteId.toString(), normalizeCompensationRole(row.role)), {
-        transportPercent: row.formula?.transportPercent ?? global?.transportPercent!,
+        transportMultiplier: row.formula?.transportMultiplier ?? global?.transportMultiplier!,
         standardMonthlyHours: row.formula?.standardMonthlyHours ?? global?.standardMonthlyHours!,
         sundayStructuralHours: row.formula?.sundayStructuralHours ?? global?.sundayStructuralHours!,
         basicHourlyDivisor: row.formula?.basicHourlyDivisor ?? global?.basicHourlyDivisor!,
@@ -122,14 +180,14 @@ export class SiteCompensationService {
   /**
    * What a manually entered rate card is worth per month, so FORMULA consumers
    * (record snapshots, site reports, run totals) keep one figure:
-   *   normal rate × basic hourly divisor + transport + OT rate × structural hours
+   *   normal rate × basic hourly divisor + OT rate × structural hours
+   * Transport is not part of the monthly figure: it is paid per normal hour.
    */
   static async monthlyValueForRates(rates: ISiteDirectRates, formula?: ISiteFormulaOverride | null): Promise<number> {
     const global = await GuardPayrollConfigService.getNumbers();
     const divisors = { ...global, ...(formula || {}) };
     return round2(
       rates.basicHourlyRate * divisors.basicHourlyDivisor +
-        rates.transportAmount +
         rates.otRate * divisors.sundayStructuralHours
     );
   }
@@ -163,6 +221,55 @@ export class SiteCompensationService {
       (doc as any).formula = formulas.get(compensationKey(row.siteId.toString(), normalizeCompensationRole(row.role)));
       (doc as any).lockedPeriods = locked.get(String(row._id)) || [];
       return doc as typeof row & { formula: ISiteFormulaOverride };
+    });
+  }
+
+  /**
+   * Create every missing rate tier for EVERY active site, copied from that
+   * site's current guard rate. Never overwrites an existing tier, and is safe to
+   * run again (it only fills gaps). Returns what it created and what it skipped.
+   */
+  static async seedTiers(userId: string) {
+    return payrollTransaction(async () => {
+      const sites = await Site.find({ status: 'ACTIVE' }).select('siteName siteCode').sort({ siteName: 1 });
+      const created: { siteId: string; siteName: string; tier: CompensationRole; amount: number }[] = [];
+      const skipped: { siteId: string; siteName: string; tier: CompensationRole }[] = [];
+      const missingTemplate: { siteId: string; siteName: string }[] = [];
+
+      for (const site of sites) {
+        const sid = String(site._id);
+        const currents = await GuardSiteCompensation.find({ siteId: sid, isCurrent: true });
+        const byTier = new Map<CompensationRole, IGuardSiteCompensation>();
+        for (const row of currents) byTier.set(normalizeCompensationRole(row.role), row);
+        // The guard rate is the template: an old GUARD row counts as GUARD_MALE.
+        const template = byTier.get('GUARD_MALE') || byTier.get('GUARD_FEMALE');
+        if (!template) {
+          missingTemplate.push({ siteId: sid, siteName: site.siteName });
+          continue;
+        }
+        for (const tier of COMPENSATION_ROLES) {
+          if (byTier.has(tier)) {
+            skipped.push({ siteId: sid, siteName: site.siteName, tier });
+            continue;
+          }
+          const doc = await GuardSiteCompensation.create({
+            siteId: site._id,
+            role: tier,
+            compensationAmount: template.compensationAmount,
+            rateMode: normalizeRateMode(template.rateMode),
+            rates: (template.rates as any) ?? null,
+            formula: (template.formula as any) ?? undefined,
+            effectiveFrom: template.effectiveFrom,
+            effectiveTo: null,
+            isCurrent: true,
+            notes: 'Initial tier rate — copied from guard rate',
+            createdBy: userId,
+            updatedBy: userId,
+          });
+          created.push({ siteId: sid, siteName: site.siteName, tier, amount: doc.compensationAmount });
+        }
+      }
+      return { sites: sites.length, created, skipped, missingTemplate };
     });
   }
 
@@ -588,7 +695,7 @@ function ymd(d: Date): string {
 function hasFormulaDelta(currentFormula: ISiteFormulaOverride | null | undefined, next?: ISiteFormulaOverride | null): boolean {
   if (next === undefined) return false;
   if (!next) return !!currentFormula; // clearing values → change
-  return ['transportPercent', 'standardMonthlyHours', 'sundayStructuralHours', 'basicHourlyDivisor'].some(
+  return ['transportMultiplier', 'transportPercent', 'standardMonthlyHours', 'sundayStructuralHours', 'basicHourlyDivisor'].some(
     (k) => (next as any)[k] !== undefined && (next as any)[k] !== (currentFormula as any)?.[k]
   );
 }
@@ -598,6 +705,7 @@ function normalizeFormula(f?: ISiteFormulaOverride | null): ISiteFormulaOverride
   if (!f) return {};
   const out: ISiteFormulaOverride = {};
   const bounds: [keyof ISiteFormulaOverride, number, number][] = [
+    ['transportMultiplier', 0, 10],
     ['transportPercent', 0, 100],
     ['standardMonthlyHours', 1, 744],
     ['sundayStructuralHours', 0, 200],
@@ -660,6 +768,7 @@ function monthKeysBetween(start: Date, end: Date): string[] {
 /** Comparable form of a per-row formula (absent values are absent, not defaulted). */
 function formulaKey(f?: ISiteFormulaOverride | null): string {
   return JSON.stringify({
+    transportMultiplier: f?.transportMultiplier ?? null,
     transportPercent: f?.transportPercent ?? null,
     standardMonthlyHours: f?.standardMonthlyHours ?? null,
     sundayStructuralHours: f?.sundayStructuralHours ?? null,

@@ -42,6 +42,19 @@ class GuardMonthlyHoursController {
             next(error);
         }
     }
+    /** GET /api/attendance/monthly-sheet/report?year=&month=&siteId= — printable sheet */
+    static async getReport(req, res, next) {
+        try {
+            const { year, month, siteId } = req.query;
+            if (!year || !month)
+                throw ApiError_1.ApiError.badRequest('year and month are required');
+            const data = await monthlyHours_service_1.GuardMonthlyHoursService.getMonthlyReport(parseInt(year, 10), parseInt(month, 10), siteId ? siteId : undefined);
+            res.json({ success: true, data });
+        }
+        catch (error) {
+            next(error);
+        }
+    }
     /** GET /api/attendance/monthly-sheet/payroll-hours?year=&month= */
     static async getPayrollHours(req, res, next) {
         try {

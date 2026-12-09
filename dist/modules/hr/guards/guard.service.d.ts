@@ -1,5 +1,8 @@
 import mongoose from 'mongoose';
 import { UserRole } from '../../../types';
+/** Posts a guard can hold at a site; each one has its own pay tier in site compensation. */
+export declare const ASSIGNABLE_POSTS: readonly ["GUARD", "SITE_LEADER", "SHIFT_LEADER", "SUPERVISOR"];
+export type AssignablePost = (typeof ASSIGNABLE_POSTS)[number];
 export declare class GuardService {
     static registerGuard(data: {
         firstName: string;
@@ -31,7 +34,7 @@ export declare class GuardService {
         guardId: string;
         siteId: string;
         effectiveFrom?: string;
-        role?: 'GUARD' | 'SUPERVISOR';
+        role?: AssignablePost;
     }, auditCtx?: {
         userId: string;
         ip?: string;
@@ -64,6 +67,7 @@ export declare class GuardService {
         effectiveFrom: string;
         effectiveTo?: string | null;
         isPrimary: boolean;
+        role?: AssignablePost;
         reason: string;
     }, auditCtx: {
         userId: string;
@@ -73,6 +77,35 @@ export declare class GuardService {
         _id: mongoose.Types.ObjectId;
     }> & {
         __v: number;
+    }>;
+    /**
+     * Change a guard's POST at a site (normal guard → site leader or back) from
+     * the 1st of a month. Payroll prices that month from the tier the role
+     * selects, so a mid-month swap is refused: monthly totals cannot split a post.
+     *
+     * The current interval is closed the day before and a new interval is created
+     * with the new role — history is never overwritten. Using the assignment's own
+     * start date amends that interval retroactively instead (still audited).
+     */
+    static changeAssignmentRole(assignmentId: string, input: {
+        role?: AssignablePost;
+        effectiveFrom?: string;
+        reason?: string;
+    }, auditCtx: {
+        userId: string;
+        ip?: string;
+        ua?: string;
+    }): Promise<{
+        assignment: mongoose.Document<unknown, {}, import("../../../models/PrimarySiteAssignment").IPrimarySiteAssignment, {}, {}> & import("../../../models/PrimarySiteAssignment").IPrimarySiteAssignment & Required<{
+            _id: mongoose.Types.ObjectId;
+        }> & {
+            __v: number;
+        };
+        from: "GUARD" | "SITE_LEADER" | "SHIFT_LEADER" | "SUPERVISOR";
+        to: "GUARD" | "SITE_LEADER" | "SHIFT_LEADER" | "SUPERVISOR";
+        effectiveFrom: string;
+        split: boolean;
+        warning: string | undefined;
     }>;
     static getGuardSites(guardId: string): Promise<(mongoose.Document<unknown, {}, import("../../../models/PrimarySiteAssignment").IPrimarySiteAssignment, {}, {}> & import("../../../models/PrimarySiteAssignment").IPrimarySiteAssignment & Required<{
         _id: mongoose.Types.ObjectId;

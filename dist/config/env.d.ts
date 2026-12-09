@@ -7,5 +7,11 @@ export declare const config: {
     corsOrigin: string;
     attendanceMaxDailyHours: number;
     attendanceExpectedDailyHours: number;
+    ai: {
+        apiKey: string;
+        baseUrl: string;
+        model: string;
+        maxSteps: number;
+    };
 };
 //# sourceMappingURL=env.d.ts.map

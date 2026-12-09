@@ -19,8 +19,8 @@ export interface GuardAttendanceSummary {
     employeeId: string;
     source: 'MONTHLY' | 'DAILY' | 'NONE';
     normalHours: number;
-    holidayHours: number;
     sundayHours: number;
+    otHours: number;
     totalHours: number;
     standardMonthlyHours: number | null;
     percentageOfStandard: number | null;

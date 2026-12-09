@@ -2,34 +2,36 @@
 /**
  * GUARD PAYROLL ENGINE — pure calculation functions (no DB access).
  *
- * Approved business rules (2026-10):
+ * Approved business rules (2026-12):
  *
  * PRIMARY SITE (full Guard Site Compensation, from the site's effective-dated
  * compensation amount C):
  *   OT Rate                = C / standardMonthlyHours (240)
  *   Sunday Structural      = OT Rate × sundayStructuralHours (32)
- *   Remaining              = C − Sunday Structural
- *   Transport              = Remaining × transportPercent (20, configurable,
- *                            NOT taxable)  — primary site ONLY
- *   Basic Salary           = Remaining − Transport
+ *   Basic Salary           = C − Sunday Structural
  *   Basic Hourly Rate      = Basic Salary / basicHourlyDivisor (208, NOT 240)
+ *   Transport per hour     = Basic Hourly Rate × transportMultiplier (0.25)
+ *   Transport paid         = normal hours worked × transport per hour
  *
  *   Normal Pay             = Mon–Sat hours × Basic Hourly Rate
- *   Sunday Pay             = Sunday hours × OT Rate
- *   Holiday Pay            = Holiday hours × OT Rate
- *   Transport is paid when the guard worked at the primary site this month;
- *   a guard with zero attendance earns zero (no automatic full-month pay).
+ *   OT Pay                 = OT hours (formerly "Sunday hours") × OT Rate
+ *
+ * The transport is paid ON TOP of the compensation: it is no longer cut out of
+ * the agreed amount, and it is no longer a fixed monthly entry. Transport is
+ * paid only for the primary site, follows attendance (zero hours → zero), and
+ * is never taxable.
  *
  * ADDITIONAL SITES (no basic salary, no transport, never the primary rate):
- *   Additional Site Pay    = hours at that site × THAT site's OT Rate
+ *   Additional Site Pay    = normal + OT hours at that site × THAT site's OT Rate
+ *
  *   Each site is calculated independently, then aggregated.
  *
- * PENSION (user rule 2026-10): primary-site normal pay + actual Sunday pay.
+ * PENSION (user rule 2026-10): primary-site normal pay + actual OT pay.
  * Each uses its own hourly rate; the fixed Sunday structural allocation is NOT
- * added again. Holiday pay, additional-site earnings and transport are excluded.
+ * added again. Additional-site earnings and transport are excluded.
  *
  * INCOME TAX (user rule 2026-10): every pay from the primary site (normal +
- * Sunday OT + holiday OT) and all additional sites, transport excluded — the
+ * OT) and all additional sites, transport excluded — the
  * STAFF tax schedule is applied, exactly like the staff salary calculation.
  * The employee pension is NOT subtracted from the tax base (like staff); it is
  * withheld as a separate deduction.
@@ -46,45 +48,74 @@ const round2 = (n) => Math.round(n * 100) / 100;
 exports.round2 = round2;
 const round4 = (n) => Math.round(n * 10000) / 10000;
 exports.round4 = round4;
-/** One primary site's compensation decomposition — rates derive ONLY from the compensation amount.
+/** One primary site's pay. FORMULA derives every rate from the agreed amount;
+ *  MANUAL uses the prices the payroll officer entered, exactly as typed.
  *  A per-site formula (input.formula) overrides the global config for this site. */
 function computePrimarySite(input, config) {
-    const { compensationAmount } = input;
     const cfg = { ...config, ...(input.formula || {}) };
     const hours = {
         normalHours: input.hours.normalHours || 0,
-        holidayHours: input.hours.holidayHours || 0,
         sundayHours: input.hours.sundayHours || 0,
+        otHours: input.hours.otHours || 0,
     };
-    const otRate = (0, exports.round4)(compensationAmount / cfg.standardMonthlyHours);
-    const sundayStructuralAllocation = (0, exports.round2)(otRate * cfg.sundayStructuralHours);
-    const remaining = (0, exports.round2)(compensationAmount - sundayStructuralAllocation);
-    const transportFull = (0, exports.round2)((remaining * cfg.transportPercent) / 100);
-    const basicSalary = (0, exports.round2)(remaining - transportFull);
-    const basicHourlyRate = (0, exports.round4)(basicSalary / cfg.basicHourlyDivisor);
+    const manualRates = input.rateMode === 'MANUAL' && input.rates ? input.rates : null;
+    let compensationAmount;
+    let otRate;
+    let sundayStructuralAllocation;
+    let remaining;
+    let basicSalary;
+    let basicHourlyRate;
+    if (manualRates) {
+        // Entered prices win. The structural/remaining/basic figures are rebuilt
+        // from them only so screens and snapshots keep the monthly view.
+        otRate = (0, exports.round4)(manualRates.otRate);
+        basicHourlyRate = (0, exports.round4)(manualRates.basicHourlyRate);
+        sundayStructuralAllocation = (0, exports.round2)(otRate * cfg.sundayStructuralHours);
+        basicSalary = (0, exports.round2)(basicHourlyRate * cfg.basicHourlyDivisor);
+        remaining = basicSalary;
+        compensationAmount = (0, exports.round2)(remaining + sundayStructuralAllocation);
+    }
+    else {
+        compensationAmount = input.compensationAmount;
+        otRate = (0, exports.round4)(compensationAmount / cfg.standardMonthlyHours);
+        sundayStructuralAllocation = (0, exports.round2)(otRate * cfg.sundayStructuralHours);
+        // Transport is paid on top of the compensation, so it is NOT subtracted here.
+        remaining = (0, exports.round2)(compensationAmount - sundayStructuralAllocation);
+        basicSalary = remaining;
+        basicHourlyRate = (0, exports.round4)(basicSalary / cfg.basicHourlyDivisor);
+    }
+    // Transport is driven by the normal hours actually worked at this rate.
+    const transportMultiplier = cfg.transportMultiplier ?? 0;
+    const transportPerHour = (0, exports.round4)(basicHourlyRate * transportMultiplier);
     const normalPay = (0, exports.round2)(hours.normalHours * basicHourlyRate);
-    const holidayPay = (0, exports.round2)(hours.holidayHours * otRate);
+    // Sunday and OT hours are both paid at the site's OT rate.
     const sundayPay = (0, exports.round2)(hours.sundayHours * otRate);
-    const primaryTaxable = (0, exports.round2)(normalPay + holidayPay + sundayPay);
+    const otPay = (0, exports.round2)(hours.otHours * otRate);
+    const primaryTaxable = (0, exports.round2)(normalPay + sundayPay + otPay);
     // Transport belongs to the primary site and follows attendance: zero hours → zero earnings.
-    const hasHours = hours.normalHours + hours.holidayHours + hours.sundayHours > 0;
-    const transportPaid = hasHours ? transportFull : 0;
+    const hasHours = hours.normalHours + hours.sundayHours + hours.otHours > 0;
+    const transportPaid = hasHours ? (0, exports.round2)(hours.normalHours * transportPerHour) : 0;
+    // Reference figure only (a full divisor of normal hours): snapshots and screens.
+    const transportFull = (0, exports.round2)(transportPerHour * cfg.basicHourlyDivisor);
     return {
         ...hours,
         compensationAmount,
-        transportPercent: cfg.transportPercent,
+        rateMode: manualRates ? 'MANUAL' : 'FORMULA',
+        rates: manualRates,
+        transportMultiplier,
         standardMonthlyHours: cfg.standardMonthlyHours,
         sundayStructuralHours: cfg.sundayStructuralHours,
         basicHourlyDivisor: cfg.basicHourlyDivisor,
         otRate,
         sundayStructuralAllocation,
         remaining,
+        transportPerHour,
         transportFull,
         basicSalary,
         basicHourlyRate,
         normalPay,
-        holidayPay,
         sundayPay,
+        otPay,
         transportPaid,
         siteEarnings: (0, exports.round2)(primaryTaxable + transportPaid),
     };
@@ -95,18 +126,23 @@ function computeAdditionalSite(input, config) {
     const cfg = { ...config, ...(input.formula || {}) };
     const hours = {
         normalHours: input.hours.normalHours || 0,
-        holidayHours: input.hours.holidayHours || 0,
         sundayHours: input.hours.sundayHours || 0,
+        otHours: input.hours.otHours || 0,
     };
-    const otRate = (0, exports.round4)(input.compensationAmount / cfg.standardMonthlyHours);
-    const totalHours = (0, exports.round2)(hours.normalHours + hours.holidayHours + hours.sundayHours);
+    // Entered rates (MANUAL) price the hours exactly; otherwise the site's agreed
+    // amount is divided by the standard monthly hours.
+    const otRate = input.rateMode === 'MANUAL' && input.rates
+        ? (0, exports.round4)(input.rates.otRate)
+        : (0, exports.round4)(input.compensationAmount / cfg.standardMonthlyHours);
+    // An additional site is paid at that site's OT rate.
+    const paidHours = (0, exports.round2)(hours.normalHours + hours.sundayHours + hours.otHours);
     return {
         siteId: input.siteId,
         compensationAmount: input.compensationAmount,
         otRate,
         ...hours,
-        totalHours,
-        siteEarnings: (0, exports.round2)(totalHours * otRate),
+        totalHours: paidHours,
+        siteEarnings: (0, exports.round2)(paidHours * otRate),
     };
 }
 function computeGuardPayroll(input) {
@@ -115,8 +151,8 @@ function computeGuardPayroll(input) {
     const additionalTotal = (0, exports.round2)(additionalSites.reduce((sum, s) => sum + s.siteEarnings, 0));
     const grossEarnings = (0, exports.round2)(primary.siteEarnings + additionalTotal);
     // Pension uses actual primary-site normal + Sunday pay, each at its own rate.
-    // Holiday pay, additional sites and transport remain excluded.
-    const pensionablePay = (0, exports.round2)(primary.normalPay + primary.sundayPay);
+    // Additional sites and transport remain excluded.
+    const pensionablePay = (0, exports.round2)(primary.normalPay + primary.sundayPay + primary.otPay);
     const pensionBase = input.pensionEnrolled && input.pension && pensionablePay > 0
         ? (0, exports.round2)(Math.min(Math.max(pensionablePay, input.pension.minPensionableSalary ?? 0), input.pension.maxPensionableSalary ?? Infinity))
         : 0;
@@ -127,11 +163,11 @@ function computeGuardPayroll(input) {
         employeePension = pension.employee;
         employerPension = pension.employer;
     }
-    // Taxable = every pay from the primary site (normal + Sunday OT + holiday OT)
-    // and all additional sites — transport excluded. Like the staff calculation,
+    // Taxable = every pay from the primary site (normal + OT) and all additional
+    // sites — transport excluded. Like the staff calculation,
     // the employee pension is NOT subtracted from the tax base (it is withheld
     // separately as a deduction).
-    const taxableEarnings = (0, exports.round2)(primary.normalPay + primary.holidayPay + primary.sundayPay + additionalTotal);
+    const taxableEarnings = (0, exports.round2)(primary.normalPay + primary.sundayPay + primary.otPay + additionalTotal);
     const incomeTax = (0, exports.round2)(computeProgressiveTax(taxableEarnings, input.taxBrackets));
     const deductions = (input.deductions || []).map((d) => ({ ...d, amount: (0, exports.round2)(d.amount) }));
     const totalDeductions = (0, exports.round2)(deductions.reduce((sum, d) => sum + d.amount, 0));

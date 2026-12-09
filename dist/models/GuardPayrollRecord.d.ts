@@ -4,21 +4,39 @@ import mongoose, { Document } from 'mongoose';
  *
  * Every value used by the calculation is copied in here (site, primary /
  * additional status, compensation, transport %, OT rate, basic salary,
- * basic hourly rate, normal/holiday/Sunday hours, site earnings, pension
+ * basic hourly rate, normal / Sunday / OT hours, site earnings, pension
  * base, taxable earnings, tax, deductions, net pay). Finalized payroll NEVER
  * changes when contracts, assignments, compensations or attendance change
  * later — the record is the historical evidence.
  *
  * One record per guard per run (unique runId + employeeId).
  */
+export type CompensationRoleSnapshot = 'GUARD_MALE' | 'GUARD_FEMALE' | 'SITE_LEADER' | 'SHIFT_LEADER' | 'SUPERVISOR'
+/** Legacy rows only: priced the guard post before the gender split. */
+ | 'GUARD';
 export interface IPrimarySiteSnapshot {
     siteId: mongoose.Types.ObjectId;
     siteName: string;
     siteCode?: string;
+    /** Which agreed rate tier priced this guard (five tiers per site). */
+    role?: CompensationRoleSnapshot;
     taxCenter?: string;
     pensionCenter?: string;
     compensationAmount: number;
-    transportPercent: number;
+    /** How this record was priced: derived from the amount, or entered directly. */
+    rateMode?: 'FORMULA' | 'MANUAL';
+    /** Prices the payroll officer entered (MANUAL mode) — kept for the audit trail. */
+    rates?: {
+        basicHourlyRate: number;
+        otRate: number;
+        transportAmount?: number;
+    } | null;
+    /** Deprecated: the old transport % of the remaining amount. */
+    transportPercent?: number | null;
+    /** Transport per normal hour = basic hourly rate × this factor (0.25). */
+    transportMultiplier?: number;
+    /** ETB paid per normal hour worked, for transport. */
+    transportPerHour?: number;
     standardMonthlyHours: number;
     sundayStructuralHours: number;
     basicHourlyDivisor: number;
@@ -29,11 +47,11 @@ export interface IPrimarySiteSnapshot {
     basicSalary: number;
     basicHourlyRate: number;
     normalHours: number;
-    holidayHours: number;
     sundayHours: number;
+    otHours: number;
     normalPay: number;
-    holidayPay: number;
     sundayPay: number;
+    otPay: number;
     transportPaid: number;
     siteEarnings: number;
 }
@@ -41,13 +59,14 @@ export interface IAdditionalSiteSnapshot {
     siteId: mongoose.Types.ObjectId;
     siteName: string;
     siteCode?: string;
+    role?: CompensationRoleSnapshot;
     taxCenter?: string;
     pensionCenter?: string;
     compensationAmount: number;
     otRate: number;
     normalHours: number;
-    holidayHours: number;
     sundayHours: number;
+    otHours: number;
     totalHours: number;
     siteEarnings: number;
 }
@@ -68,7 +87,7 @@ export interface IGuardPayrollRecord extends Document {
     additionalSites: IAdditionalSiteSnapshot[];
     /** Primary + all additional site earnings, before any deduction. */
     grossEarnings: number;
-    /** Primary normal + Sunday pay, subject to pension limits; holiday, transport and additional sites excluded. */
+    /** Primary normal + Sunday + OT pay, subject to pension limits; transport and additional sites excluded. */
     pensionBase: number;
     /** All sites, transport excluded; employee pension is deducted separately. */
     taxableEarnings: number;

@@ -1,8 +1,8 @@
 import mongoose from 'mongoose';
 import { IGuardMonthlyHours } from '../../../models/GuardMonthlyHours';
 export interface MonthlyHoursBucket {
+    otHours: number;
     normalHours: number;
-    holidayHours: number;
     sundayHours: number;
 }
 interface AuditCtx {
@@ -12,9 +12,14 @@ interface AuditCtx {
 /**
  * MONTHLY TOTAL HOURS — the second attendance input mode.
  *
- * The site officer enters ONE total per guard + site + month and classifies
- * it into normal / holiday / sunday hours. Holiday and Sunday hours are
- * multiplied by the OT rate in payroll; normal hours are not.
+ * The site officer enters ONE total per guard + site + month and classifies it
+ * into three sections:
+ *   • normal hours  — paid at the site's basic hourly rate (primary site only)
+ *   • Sunday hours  — Sunday / rest-day work, paid at the OT rate
+ *   • OT hours      — extra overtime, paid at the OT rate
+ *
+ * A guard who is NOT primary at a site only enters OT hours there: their normal
+ * hours belong to the sheet of the site they are primary at.
  *
  * A monthly sheet overrides daily records for that guard + site only.
  * Other sites retain their own daily fallback, without double-counting.
@@ -63,7 +68,7 @@ export declare class GuardMonthlyHoursService {
         rows: ({
             assignment: {
                 _id: mongoose.Types.ObjectId;
-                role: "GUARD" | "SUPERVISOR";
+                role: "GUARD" | "SITE_LEADER" | "SHIFT_LEADER" | "SUPERVISOR";
                 isPrimary: boolean;
                 effectiveFrom: Date;
             };
@@ -71,6 +76,7 @@ export declare class GuardMonthlyHoursService {
                 _id: any;
                 employeeCode: any;
                 firstName: any;
+                middleName: any;
                 lastName: any;
                 status: any;
             };
@@ -82,13 +88,12 @@ export declare class GuardMonthlyHoursService {
             sheet: {
                 _id: any;
                 normalHours: number;
-                holidayHours: number;
                 sundayHours: number;
+                otHours: number;
                 notes: string;
             } | null;
             daily: {
                 totalHours: number;
-                holidayHours: number;
                 normalHours: number;
                 sundayHours: number;
             } | null;
@@ -99,13 +104,43 @@ export declare class GuardMonthlyHoursService {
             savedSheets: number;
             guardsWithDaily: number;
             totalNormal: number;
-            totalHoliday: number;
             totalSunday: number;
+            totalOt: number;
         };
     }>;
     /**
+     * PRINTABLE MONTHLY SHEET — grouped by each guard's PRIMARY site.
+     *
+     * Mirrors the paper sheet the sites sign:
+     *   site → its fixed (primary) workers → normal / Sunday / OT hours there,
+     *   then the extra OT hours each worker put in at OTHER sites, by site name.
+     *
+     * Hours come from the monthly sheet when it exists (the payroll source of
+     * truth) and fall back to daily records for guards entered day by day.
+     */
+    static getMonthlyReport(year: number, month: number, siteId?: string): Promise<{
+        periodKey: string;
+        year: number;
+        month: number;
+        generatedAt: string;
+        sites: {
+            workers: any[];
+            siteId: string | null;
+            siteName: string;
+            siteCode: string;
+            totals: {
+                normalHours: number;
+                sundayHours: number;
+                otHours: number;
+                extraOtHours: number;
+                totalOtHours: number;
+            };
+        }[];
+    }>;
+    /**
      * Canonical hours feed for guard payroll: monthly sheets win; daily sums
-     * are the fallback. Holiday and Sunday hours must be priced at the OT rate.
+     * are the fallback. Sunday and OT hours must be priced at the OT rate.
+  
      */
     static getPayrollHours(year: number, month: number, guardId?: string): Promise<{
         periodKey: string;
@@ -115,14 +150,14 @@ export declare class GuardMonthlyHoursService {
                 siteId: string;
                 siteName?: string;
                 normalHours: number;
-                holidayHours: number;
                 sundayHours: number;
+                otHours: number;
                 source: "MONTHLY" | "DAILY";
             }[];
             totals: {
                 normalHours: number;
-                holidayHours: number;
                 sundayHours: number;
+                otHours: number;
             };
             source: "MONTHLY" | "DAILY";
         }[];

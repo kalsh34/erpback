@@ -20,6 +20,8 @@ export interface IGuardPayrollRun extends Document {
   inputFingerprint?: string;
   /** Primary-site scope the run was calculated for (null = all sites). */
   scopeSiteId?: mongoose.Types.ObjectId | null;
+  /** Every primary site in the scope (empty = all sites). */
+  scopeSiteIds?: mongoose.Types.ObjectId[];
   scopeSiteName?: string;
   /** How the last calculation treated existing records: replace (full) or add-only (remaining). */
   lastCalcMode?: 'full' | 'remaining';
@@ -76,6 +78,7 @@ const guardPayrollRunSchema = new Schema<IGuardPayrollRun>(
     calculatedAt: { type: Date },
     inputFingerprint: { type: String },
     scopeSiteId: { type: Schema.Types.ObjectId, ref: 'Site', default: null },
+    scopeSiteIds: { type: [Schema.Types.ObjectId], ref: 'Site', default: [] },
     scopeSiteName: { type: String, default: '' },
     lastCalcMode: { type: String, enum: ['full', 'remaining'], default: 'full' },
     submittedBy: { type: Schema.Types.ObjectId, ref: 'User' },

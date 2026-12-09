@@ -3,29 +3,33 @@
  *
  * Run: node -r ts-node/register tests/guardPayrollEngine.check.ts (no DB needed)
  *
- * Worked example (fictional values, approved business rules):
- *   Site A (PRIMARY)    compensation 12,000 → OT 50.00, Sunday structural 1,600,
- *                       remaining 10,400, transport 20% = 2,080, basic 8,320,
- *                       basic hourly = 8,320 / 208 = 40.00
- *   Site B (ADDITIONAL) compensation 9,000 → OT 37.50
- *   Site C (ADDITIONAL) compensation 6,000 → OT 25.00
+ * Approved rules (2026-12): transport is no longer a fixed entry or a share of
+ * the compensation. It is normal hours worked × normal hour rate × 0.25, paid on
+ * top of the compensation.
  *
- *   Site A: 200 normal h × 40 + 24 OT h × 50 + transport
- *         = 8,000 + 1,200 + 2,080 = 11,280
+ * Worked example (fictional values):
+ *   Site A (PRIMARY)    compensation 12,000 → OT 50.00, Sunday structural 1,600,
+ *                       basic salary 10,400, basic hourly = 10,400 / 208 = 50.00,
+ *                       transport per normal hour = 50 × 0.25 = 12.50
+ *   Site B (ADDITIONAL) compensation 9,000  → OT 37.50
+ *   Site C (ADDITIONAL) compensation 6,000  → OT 25.00
+ *
+ *   Site A: 200 normal h × 50 + 24 OT h × 50 + 200 h × 12.50 transport
+ *         = 10,000 + 1,200 + 2,500 = 13,700
  *   Site B: 20 h × 37.50 = 750      Site C: 12 h × 25.00 = 300
- *   GROSS = 12,330
- *   Pension 7%/11% on primary normal 8,000 + OT 1,200 = 9,200 → employee 644,
- *   employer 1,012 (additional 1,050 + transport excluded)
- *   Taxable = 8,000 + 1,200 + 750 + 300 = 10,250 (all paid work, transport
- *   excluded; employee pension NOT subtracted — same as the staff calculation)
- *   Staff tax schedule on 10,250 = 300 + 600 + 750 + 250×30% = 1,725.00
+ *   GROSS = 14,750
+ *   Pension 7%/11% on primary normal 10,000 + OT 1,200 = 11,200 → employee 784,
+ *   employer 1,232 (additional 1,050 + transport excluded)
+ *   Taxable = 10,000 + 1,200 + 750 + 300 = 12,250 (transport excluded; employee
+ *   pension NOT subtracted — same as the staff calculation)
+ *   Staff tax schedule on 12,250 = 300 + 600 + 750 + 2,250×30% = 2,325.00
  *   Deductions: loan installment 500 + penalty 200 = 700
- *   NET = 12,330 − 644 − 1,725 − 700 = 9,261.00
+ *   NET = 14,750 − 784 − 2,325 − 700 = 10,941.00
  */
 import { computeGuardPayroll, computePrimarySite, PayrollConfigNumbers } from '../src/modules/guardPayroll/guardPayrollEngine';
 
 const CONFIG: PayrollConfigNumbers = {
-  transportPercent: 20,
+  transportMultiplier: 0.25,
   standardMonthlyHours: 240,
   sundayStructuralHours: 32,
   basicHourlyDivisor: 208,
@@ -73,23 +77,25 @@ const primary = computeGuardPayroll({
 }).primary;
 check('OT Rate (12000/240)', primary.otRate, 50);
 check('Sunday structural (50×32)', primary.sundayStructuralAllocation, 1600);
-check('Remaining (12000−1600)', primary.remaining, 10400);
-check('Transport (10400×20%)', primary.transportFull, 2080);
-check('Basic salary (10400−2080)', primary.basicSalary, 8320);
-check('Basic hourly rate (8320/208 — NOT 240)', primary.basicHourlyRate, 40);
-check('Normal pay (200×40)', primary.normalPay, 8000);
-check('OT pay (24×50)', primary.sundayPay, 1200);
-check('Site A earnings (normal + OT + transport)', primary.siteEarnings, 11280);
+check('Basic salary (12000−1600, transport NOT taken out)', primary.basicSalary, 10400);
+check('Remaining equals basic salary', primary.remaining, 10400);
+check('Basic hourly rate (10400/208 — NOT 240)', primary.basicHourlyRate, 50);
+check('Transport per normal hour (50×0.25)', primary.transportPerHour, 12.5);
+check('Normal pay (200×50)', primary.normalPay, 10000);
+check('Sunday pay (24×50)', primary.sundayPay, 1200);
+check('Transport paid (200 normal h × 12.50)', primary.transportPaid, 2500);
+check('Site A earnings (normal + OT + transport)', primary.siteEarnings, 13700);
 
 // Three separate hour buckets: normal, Sunday and OT are never merged.
 const threeBuckets = computePrimarySite(
   { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 10, sundayHours: 5, otHours: 5 } },
   CONFIG
 );
-check('3 buckets — normal pay (10×40)', threeBuckets.normalPay, 400);
+check('3 buckets — normal pay (10×50)', threeBuckets.normalPay, 500);
 check('3 buckets — Sunday pay (5×50)', threeBuckets.sundayPay, 250);
 check('3 buckets — OT pay (5×50)', threeBuckets.otPay, 250);
-check('3 buckets — earnings = normal + Sunday + OT + transport', threeBuckets.siteEarnings, 2980);
+check('3 buckets — transport (10 normal h × 12.50)', threeBuckets.transportPaid, 125);
+check('3 buckets — earnings = normal + Sunday + OT + transport', threeBuckets.siteEarnings, 1125);
 check('3 buckets — Sunday and OT hours stay separate on the snapshot', threeBuckets.sundayHours !== threeBuckets.otHours, false);
 
 // ─────────────────────────────────────────────────────────────────────
@@ -113,14 +119,14 @@ check('Site B OT uses Site B compensation (9000/240)', guardX.additionalSites[0]
 check('Site C OT uses Site C compensation (6000/240)', guardX.additionalSites[1].otRate, 25);
 check('Site B earnings (20×37.50)', guardX.additionalSites[0].siteEarnings, 750);
 check('Site C earnings (12×25.00)', guardX.additionalSites[1].siteEarnings, 300);
-check('Gross (11280+750+300)', guardX.grossEarnings, 12330);
-check('Pension base = primary normal + actual Sunday pay (8000+1200)', guardX.pensionBase, 9200);
-check('Employee pension (7% of 9200)', guardX.employeePension, 644);
-check('Employer pension (11% of 9200)', guardX.employerPension, 1012);
-check('Taxable (8000+1200+750+300, transport excluded, no pension relief)', guardX.taxableEarnings, 10250);
-check('Income tax (STAFF schedule on 10250)', guardX.incomeTax, 1725);
+check('Gross (13700+750+300)', guardX.grossEarnings, 14750);
+check('Pension base = primary normal + actual Sunday pay (10000+1200)', guardX.pensionBase, 11200);
+check('Employee pension (7% of 11200)', guardX.employeePension, 784);
+check('Employer pension (11% of 11200)', guardX.employerPension, 1232);
+check('Taxable (10000+1200+750+300, transport excluded, no pension relief)', guardX.taxableEarnings, 12250);
+check('Income tax (STAFF schedule on 12250)', guardX.incomeTax, 2325);
 check('Total deductions (500+200)', guardX.totalDeductions, 700);
-check('NET PAY', guardX.netPay, 9261);
+check('NET PAY', guardX.netPay, 10941);
 
 // ─────────────────────────────────────────────────────────────────────
 section('Attendance-driven: zero hours earn zero (no auto full-month pay)');
@@ -134,6 +140,7 @@ const idle = computeGuardPayroll({
   deductions: [],
 });
 check('Gross = 0 (no proration, no automatic transport)', idle.grossEarnings, 0);
+check('Transport = 0 (no normal hours)', idle.primary.transportPaid, 0);
 check('Pension base = 0', idle.pensionBase, 0);
 check('Taxable = 0', idle.taxableEarnings, 0);
 check('Net = 0', idle.netPay, 0);
@@ -149,15 +156,15 @@ const joinedLate = computeGuardPayroll({
   taxBrackets: STAFF_TAX_BRACKETS,
   deductions: [],
 });
-check('Normal pay (60×40)', joinedLate.primary.normalPay, 2400);
+check('Normal pay (60×50)', joinedLate.primary.normalPay, 3000);
 check('Sunday pay (8×50)', joinedLate.primary.sundayPay, 400);
-check('Transport paid (worked this month)', joinedLate.primary.transportPaid, 2080);
-check('Pension base = normal + Sunday pay (2400+400)', joinedLate.pensionBase, 2800);
-check('Employee pension (7% of 2800)', joinedLate.employeePension, 196);
-check('Employer pension (11% of 2800)', joinedLate.employerPension, 308);
-check('Taxable (2400+400, no pension relief)', joinedLate.taxableEarnings, 2800);
-check('Income tax (staff schedule on 2800 = 15% of 800)', joinedLate.incomeTax, 120);
-check('Net (4880 − 196 − 120)', joinedLate.netPay, 4564);
+check('Transport paid (60 normal h × 12.50)', joinedLate.primary.transportPaid, 750);
+check('Pension base = normal + Sunday pay (3000+400)', joinedLate.pensionBase, 3400);
+check('Employee pension (7% of 3400)', joinedLate.employeePension, 238);
+check('Employer pension (11% of 3400)', joinedLate.employerPension, 374);
+check('Taxable (3000+400, no pension relief)', joinedLate.taxableEarnings, 3400);
+check('Income tax (staff schedule on 3400 = 15% of 1400)', joinedLate.incomeTax, 210);
+check('Net (4150 − 238 − 210)', joinedLate.netPay, 3702);
 
 // ─────────────────────────────────────────────────────────────────────
 section('Not pension-enrolled: no pension, taxable keeps full salary base');
@@ -172,7 +179,7 @@ const noPension = computeGuardPayroll({
 });
 check('Pension base = 0', noPension.pensionBase, 0);
 check('Employee pension = 0', noPension.employeePension, 0);
-check('Taxable (8000+1200, full paid base kept)', noPension.taxableEarnings, 9200);
+check('Taxable (10000+1200, full paid base kept)', noPension.taxableEarnings, 11200);
 
 // Sunday attendance is pensionable even without any normal hours. The fixed
 // 32-hour structural allocation must not replace the Sunday hours actually worked.
@@ -191,7 +198,7 @@ check('Sunday-only base = actual 8×50 (not structural 32×50)', sundayOnly.pens
 check('Sunday-only employee contribution', sundayOnly.employeePension, 28);
 check('Sunday-only employer contribution', sundayOnly.employerPension, 44);
 const normalOnly = pensionCase({ normalHours: 10, sundayHours: 0, otHours: 0 });
-check('Normal-only base remains unchanged', normalOnly.pensionBase, 400);
+check('Normal-only base (10×50)', normalOnly.pensionBase, 500);
 const otOnly = pensionCase({ normalHours: 0, sundayHours: 0, otHours: 8 });
 check('OT-only base = actual 8×50', otOnly.pensionBase, 400);
 check('OT-only employee contribution', otOnly.employeePension, 28);
@@ -221,14 +228,12 @@ const idleWithMinimum = pensionCase({ normalHours: 0, sundayHours: 0, otHours: 0
 });
 check('Minimum never creates pension with zero pensionable attendance', idleWithMinimum.pensionBase, 0);
 const fractional = pensionCase({ normalHours: 3.333, sundayHours: 1.111, otHours: 0 });
-check('Base sums rounded pay components', fractional.pensionBase, 188.87);
-check('Employee pension rounds to cents', fractional.employeePension, 13.22);
-check('Employer pension rounds to cents', fractional.employerPension, 20.78);
+check('Base sums rounded pay components', fractional.pensionBase, 222.2);
+check('Employee pension rounds to cents', fractional.employeePension, 15.55);
+check('Employer pension rounds to cents', fractional.employerPension, 24.44);
 
 // ─────────────────────────────────────────────────────────────────────
-// ROLE TIERS — one site, two agreed amounts. A normal guard and its site
-// leader work the SAME 300 normal + 60 Sunday hours; the agreed rate tier is
-// what differs, so payroll must price each from its own row.
+// ROLE TIERS — one site, five agreed rates. Work is identical; the tier differs.
 section('Role tiers: equal hours, different agreed site compensation');
 function tierCase(compensationAmount: number, formula?: Partial<PayrollConfigNumbers>) {
   return computeGuardPayroll({
@@ -244,36 +249,37 @@ function tierCase(compensationAmount: number, formula?: Partial<PayrollConfigNum
 const guardTier = tierCase(6391.2);
 const leaderTier = tierCase(9000);
 check('Same normal hours on both tiers', guardTier.primary.normalHours, leaderTier.primary.normalHours);
-check('Guard basic hourly (4431.23 / 208)', guardTier.primary.basicHourlyRate, 21.304);
-check('Site-leader basic hourly (6240 / 208)', leaderTier.primary.basicHourlyRate, 30);
-check('Guard normal pay (300 × 21.304)', guardTier.primary.normalPay, 6391.2);
-check('Site-leader normal pay (300 × 30)', leaderTier.primary.normalPay, 9000);
+check('Male-guard basic hourly (5539.04 / 208)', guardTier.primary.basicHourlyRate, 26.63);
+check('Site-leader basic hourly (7800 / 208)', leaderTier.primary.basicHourlyRate, 37.5);
+check('Male-guard normal pay (300 × 26.63)', guardTier.primary.normalPay, 7989);
+check('Site-leader normal pay (300 × 37.50)', leaderTier.primary.normalPay, 11250);
 check('Site-leader Sunday pay (60 × 37.50)', leaderTier.primary.sundayPay, 2250);
-check('Site-leader transport = 20% of remaining 7,800', leaderTier.primary.transportPaid, 1560);
-check('Site-leader pension base = normal + Sunday (transport excluded)', leaderTier.pensionBase, 11250);
-check('Site-leader employee pension (7%)', leaderTier.employeePension, 787.5);
-check('Site-leader taxable excludes transport', leaderTier.taxableEarnings, 11250);
-check('Site-leader income tax on 11,250', leaderTier.incomeTax, 2025);
-check('Site-leader net (12,810 − 787.50 − 2,025)', leaderTier.netPay, 9997.5);
+check('Male-guard transport (300 normal h × 6.6575)', guardTier.primary.transportPaid, 1997.25);
+check('Site-leader transport (300 normal h × 9.375)', leaderTier.primary.transportPaid, 2812.5);
+check('Site-leader pension base = normal + Sunday (transport excluded)', leaderTier.pensionBase, 13500);
+check('Site-leader employee pension (7%)', leaderTier.employeePension, 945);
+check('Site-leader taxable excludes transport', leaderTier.taxableEarnings, 13500);
+check('Site-leader income tax on 13,500', leaderTier.incomeTax, 2700);
+check('Site-leader net (16,312.50 − 945 − 2,700)', leaderTier.netPay, 12667.5);
 check('Equal hours, different pay', guardTier.netPay !== leaderTier.netPay, true);
 
 // A tier may carry its own formula (e.g. no transport for the leader post).
-const leaderNoTransport = tierCase(9000, { transportPercent: 0 });
+const leaderNoTransport = tierCase(9000, { transportMultiplier: 0 });
 check('Per-tier transport override pays no transport', leaderNoTransport.primary.transportPaid, 0);
-check('Per-tier transport override leaves basic salary at remaining', leaderNoTransport.primary.basicSalary, 7800);
+check('Per-tier transport override leaves basic salary unchanged', leaderNoTransport.primary.basicSalary, 7800);
 
 // ─────────────────────────────────────────────────────────────────────
-// ENTERED RATES (MANUAL) — the payroll officer types the three prices and the
+// ENTERED RATES (MANUAL) — the payroll officer types the two prices and the
 // engine uses them as given; the agreed amount must NOT drive anything.
-//   normal 26.50/h, OT 32.00/h, transport 800/month
-//   monthly value = 26.50×208 + 800 + 32×32 = 5,512 + 800 + 1,024 = 7,336
-section('Entered rates: normal 26.50 / OT 32 / transport 800');
+//   normal 26.50/h, OT 32.00/h → transport 6.625/h
+//   monthly value = 26.50×208 + 32×32 = 5,512 + 1,024 = 6,536
+section('Entered rates: normal 26.50 / OT 32');
 const manual = computePrimarySite(
   {
     siteId: 'siteA',
     compensationAmount: 12000, // deliberately unrelated — must be ignored
     rateMode: 'MANUAL',
-    rates: { basicHourlyRate: 26.5, otRate: 32, transportAmount: 800 },
+    rates: { basicHourlyRate: 26.5, otRate: 32 },
     hours: { normalHours: 200, sundayHours: 24, otHours: 0 },
   },
   CONFIG
@@ -283,22 +289,22 @@ check('OT rate is the entered 32, not 12000/240', manual.otRate, 32);
 check('Basic hourly is the entered 26.50', manual.basicHourlyRate, 26.5);
 check('Normal pay (200 × 26.50)', manual.normalPay, 5300);
 check('Sunday pay (24 × 32)', manual.sundayPay, 768);
-check('Transport is the entered 800', manual.transportPaid, 800);
-check('Site earnings (5300 + 768 + 800)', manual.siteEarnings, 6868);
-check('Monthly value reference (26.50×208 + 800 + 32×32)', manual.compensationAmount, 7336);
+check('Transport per hour (26.50 × 0.25)', manual.transportPerHour, 6.625);
+check('Transport paid (200 normal h × 6.625)', manual.transportPaid, 1325);
+check('Site earnings (5300 + 768 + 1325)', manual.siteEarnings, 7393);
+check('Monthly value reference (26.50×208 + 32×32)', manual.compensationAmount, 6536);
 check('Basic salary reference (26.50×208)', manual.basicSalary, 5512);
-check('Remaining reference (5512 + 800)', manual.remaining, 6312);
 
 const manualIdle = computePrimarySite(
-  { siteId: 'siteA', compensationAmount: 12000, rateMode: 'MANUAL', rates: { basicHourlyRate: 26.5, otRate: 32, transportAmount: 800 }, hours: { normalHours: 0, sundayHours: 0, otHours: 0 } },
+  { siteId: 'siteA', compensationAmount: 12000, rateMode: 'MANUAL', rates: { basicHourlyRate: 26.5, otRate: 32 }, hours: { normalHours: 0, sundayHours: 0, otHours: 0 } },
   CONFIG
 );
-check('Entered transport still follows attendance (no hours → 0)', manualIdle.transportPaid, 0);
+check('Transport follows attendance (no hours → 0)', manualIdle.transportPaid, 0);
 
 // An extra site is still paid hours × that site's OT rate — now the typed one.
 const manualExtra = computeGuardPayroll({
   primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 200, sundayHours: 24, otHours: 0 } },
-  additionalSites: [{ siteId: 'siteB', compensationAmount: 9000, rateMode: 'MANUAL', rates: { basicHourlyRate: 20, otRate: 30, transportAmount: 0 }, hours: { normalHours: 20, sundayHours: 0, otHours: 0 } }],
+  additionalSites: [{ siteId: 'siteB', compensationAmount: 9000, rateMode: 'MANUAL', rates: { basicHourlyRate: 20, otRate: 30 }, hours: { normalHours: 20, sundayHours: 0, otHours: 0 } }],
   config: CONFIG,
   pensionEnrolled: false,
   pension: null,

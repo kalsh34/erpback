@@ -30,7 +30,11 @@ router.put('/config', (0, rbac_1.authorize)(RATES), guardPayroll_controller_1.Gu
 // Effective-dated site compensation — the payroll rate source of truth.
 router.get('/compensations', (0, rbac_1.authorize)(READ), guardPayroll_controller_1.GuardPayrollController.listCompensations);
 router.post('/compensations', (0, rbac_1.authorize)(RATES), guardPayroll_controller_1.GuardPayrollController.createCompensation);
+router.patch('/compensations/:id', (0, rbac_1.authorize)(RATES), guardPayroll_controller_1.GuardPayrollController.updateCompensation);
 router.delete('/compensations/:id', (0, rbac_1.authorize)(RATES), guardPayroll_controller_1.GuardPayrollController.deleteCompensation);
+// Fill in the five rate tiers (male guard, female guard, site/shift leader, supervisor)
+// for every active site, copying the site's current guard rate. Safe to re-run.
+router.post('/compensations/seed-tiers', (0, rbac_1.authorize)(RATES), guardPayroll_controller_1.GuardPayrollController.seedCompensationTiers);
 // Runs: calculate, lifecycle, history.
 router.get('/', (0, rbac_1.authorize)(READ), guardPayroll_controller_1.GuardPayrollController.list);
 router.post('/generate/:periodKey', (0, rbac_1.authorize)(CALCULATE), guardPayroll_controller_1.GuardPayrollController.createRun);

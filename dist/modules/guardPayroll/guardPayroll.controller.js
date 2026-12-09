@@ -82,9 +82,38 @@ class GuardPayrollController {
             next(error);
         }
     }
+    /** Correct an existing rate row in place (amount, date, notes, formula). */
+    static async updateCompensation(req, res, next) {
+        try {
+            const { compensationAmount, rateMode, rates, effectiveFrom, notes, formula, reason } = req.body || {};
+            const doc = await siteCompensation_service_1.SiteCompensationService.update(req.params.id, {
+                compensationAmount,
+                rateMode,
+                rates,
+                effectiveFrom,
+                notes,
+                formula,
+                reason,
+                userId: userId(req),
+            });
+            res.json({ success: true, data: doc });
+        }
+        catch (error) {
+            next(error);
+        }
+    }
     static async deleteCompensation(req, res, next) {
         try {
             res.json({ success: true, data: await siteCompensation_service_1.SiteCompensationService.remove(req.params.id) });
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    /** Create every missing rate tier (five per site) for all active sites. */
+    static async seedCompensationTiers(req, res, next) {
+        try {
+            res.status(201).json({ success: true, data: await siteCompensation_service_1.SiteCompensationService.seedTiers(userId(req)) });
         }
         catch (error) {
             next(error);
@@ -144,9 +173,8 @@ class GuardPayrollController {
                     siteName: r.primarySite.siteName,
                 },
                 normalHours: r.primarySite.normalHours,
-                otHours: r.primarySite.holidayHours + r.primarySite.sundayHours,
+                otHours: r.primarySite.sundayHours + (r.primarySite.otHours || 0),
                 regularOtHours: r.primarySite.sundayHours,
-                holidayOtHours: r.primarySite.holidayHours,
                 grossPay: r.grossEarnings,
                 secondaryShiftPay: r.primarySite.transportPaid,
                 status: run.status,
@@ -162,10 +190,12 @@ class GuardPayrollController {
             const periodKey = req.body?.periodKey || req.params?.periodKey;
             if (!periodKey)
                 throw ApiError_1.ApiError.badRequest('periodKey (YYYY-MM) is required');
-            // Part 2/1: optional primary-site scope and 'remaining' (add-only) mode.
+            // Optional scope: one site, several sites, or all sites; plus 'remaining' mode.
             const siteId = req.body?.siteId || null;
+            const rawSiteIds = req.body?.siteIds;
+            const siteIds = Array.isArray(rawSiteIds) ? rawSiteIds.map((s) => String(s)) : null;
             const mode = req.body?.mode === 'remaining' ? 'remaining' : 'full';
-            res.status(201).json({ success: true, data: await guardPayrollRun_service_1.GuardPayrollRunService.calculate(periodKey, userId(req), auditCtx(req), { siteId, mode }) });
+            res.status(201).json({ success: true, data: await guardPayrollRun_service_1.GuardPayrollRunService.calculate(periodKey, userId(req), auditCtx(req), { siteId, siteIds, mode }) });
         }
         catch (error) {
             next(error);

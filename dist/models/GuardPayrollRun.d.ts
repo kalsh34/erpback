@@ -19,6 +19,8 @@ export interface IGuardPayrollRun extends Document {
     inputFingerprint?: string;
     /** Primary-site scope the run was calculated for (null = all sites). */
     scopeSiteId?: mongoose.Types.ObjectId | null;
+    /** Every primary site in the scope (empty = all sites). */
+    scopeSiteIds?: mongoose.Types.ObjectId[];
     scopeSiteName?: string;
     /** How the last calculation treated existing records: replace (full) or add-only (remaining). */
     lastCalcMode?: 'full' | 'remaining';

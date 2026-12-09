@@ -13,7 +13,7 @@ import { PrimarySiteAssignment } from '../../models/PrimarySiteAssignment';
 import { User } from '../../models/User';
 import { GuardMonthlyHoursService } from '../hr/guardAttendance/monthlyHours.service';
 import { GuardPayrollConfigService } from './guardPayrollConfig.service';
-import { SiteCompensationService, compensationKey, normalizeCompensationRole, normalizeRateMode, tierLabel } from './siteCompensation.service';
+import { SiteCompensationService, compensationKey, normalizeCompensationRole, normalizeRateMode, normalizePost, tierLabel } from './siteCompensation.service';
 import { GuardPayrollLockService } from './guardPayrollLock.service';
 import { computeGuardPayroll, round2, SiteHoursBuckets } from './guardPayrollEngine';
 import { StatutoryService } from '../payrollCommon/statutory.service';
@@ -29,6 +29,8 @@ interface AuditCtx { ip?: string; ua?: string }
 export interface CalculateOptions {
   /** Only calculate guards whose primary site is this site ('ALL'/null = every site). */
   siteId?: string | null;
+  /** Only calculate guards whose primary site is one of these sites. Empty = every site. */
+  siteIds?: string[] | null;
   /** full = replace scoped records; remaining = insert only guards with no record yet. */
   mode?: 'full' | 'remaining';
 }
@@ -145,21 +147,29 @@ export class GuardPayrollRunService {
     // ── Scope resolution ─────────────────────────────────────────────
     // The run's scope is a primary site: only guards whose effective primary
     // site in the period is that site belong to the run when scoped.
-    const scopeOpt = opts?.siteId && opts.siteId !== 'ALL' ? opts.siteId : null;
-    const scopeSiteId = scopeOpt && mongoose.Types.ObjectId.isValid(scopeOpt) ? new mongoose.Types.ObjectId(scopeOpt) : null;
-    if (scopeOpt && !scopeSiteId) throw ApiError.badRequest(`Invalid siteId scope: "${scopeOpt}"`);
+    // Scope is one site, several sites, or all sites. `siteIds` wins over the
+    // single `siteId` so old callers keep working.
+    const requestedScope = (opts?.siteIds?.length ? opts.siteIds : opts?.siteId && opts.siteId !== 'ALL' ? [opts.siteId] : [])
+      .map((s) => String(s).trim())
+      .filter((s) => s && s !== 'ALL');
+    const scopeSiteIds = new Set<string>();
+    for (const raw of requestedScope) {
+      if (!mongoose.Types.ObjectId.isValid(raw)) throw ApiError.badRequest(`Invalid siteId scope: "${raw}"`);
+      scopeSiteIds.add(raw);
+    }
+    const scopeSiteId = scopeSiteIds.size === 1 ? new mongoose.Types.ObjectId([...scopeSiteIds][0]) : null;
     const mode = opts?.mode === 'remaining' ? 'remaining' : 'full';
 
     /** Guards in the active scope, keyed by id, with their resolved primary. */
     const scopePrimary = new Map<string, any>();
     let scopedGuards: typeof guards;
-    if (scopeSiteId) {
+    if (scopeSiteIds.size) {
       for (const guard of guards) {
         const guardAssignments = assignmentsByGuard.get(guard._id.toString()) || [];
         const resolution = resolveMonthlyPrimary(guardAssignments, start, end);
         const primarySite = resolution.assignment?.siteId;
         const pid = primarySite ? ((primarySite as any)._id || primarySite).toString() : null;
-        if (pid && pid === scopeSiteId.toString()) scopePrimary.set(guard._id.toString(), resolution.assignment);
+        if (pid && scopeSiteIds.has(pid)) scopePrimary.set(guard._id.toString(), resolution.assignment);
       }
       scopedGuards = guards.filter((g) => scopePrimary.has(g._id.toString()));
     } else {
@@ -217,20 +227,26 @@ export class GuardPayrollRunService {
       const primarySite = primaryAssignment.siteId;
       const primarySiteId = (primarySite?._id || primarySite).toString();
 
-      // The agreed amount is priced per (site, POST): the guard's effective role
-      // in this month selects the guard tier or the site-leader tier.
-      const primaryRole = normalizeCompensationRole(primaryAssignment.role);
-      const primaryCompensation = compensations.get(compensationKey(primarySiteId, primaryRole));
-      if (!primaryCompensation) {
+      // The agreed amount is priced per (site, POST). The assignment picks the
+      // post; the guard's gender picks which of the two guard tiers pays.
+      const primaryTier = SiteCompensationService.pickTier(
+        primaryAssignment.role,
+        guard.gender,
+        compensations,
+        primarySiteId
+      );
+      if (!primaryTier.compensation || !primaryTier.role) {
         problems.push({
           employeeId: guard._id,
           employeeCode: guard.employeeCode,
           guardName,
           code: 'NO_SITE_COMPENSATION',
-          message: `No ${tierLabel(primaryRole)} configured for primary site "${primarySite?.siteName || primarySiteId}" as ${primaryRole === 'SUPERVISOR' ? 'site leader' : 'guard'}`,
+          message: `No rate is configured for primary site "${primarySite?.siteName || primarySiteId}" as ${normalizePost(primaryAssignment.role) === 'GUARD' ? 'guard' : normalizePost(primaryAssignment.role).replace('_', ' ').toLowerCase()}. Configure the ${tierLabel(normalizePost(primaryAssignment.role) === 'GUARD' ? (guard.gender === 'FEMALE' ? 'GUARD_FEMALE' : 'GUARD_MALE') : normalizePost(primaryAssignment.role) as any)}.`,
         });
         continue;
       }
+      const primaryRole = primaryTier.role;
+      const primaryCompensation = primaryTier.compensation;
 
       const guardHours = hoursByGuard.get(guardKey);
       const hoursBySiteId = new Map(guardHours?.sites.map((s) => [s.siteId, s]) || []);
@@ -253,9 +269,10 @@ export class GuardPayrollRunService {
       };
 
       const additionalSiteIds = new Set(additionalAssignments.map((a) => ((a.siteId as any)?._id || a.siteId).toString()));
-      const additionalRoleBySite = new Map<string, CompensationRole>(
-        additionalAssignments.map((a) => [((a.siteId as any)?._id || a.siteId).toString(), normalizeCompensationRole(a.role)])
+      const additionalPostBySite = new Map<string, string>(
+        additionalAssignments.map((a) => [((a.siteId as any)?._id || a.siteId).toString(), a.role])
       );
+      const additionalRoleBySite = new Map<string, CompensationRole>();
       const additionalSites: { siteId: string; role: CompensationRole; compensationAmount: number; formula?: ISiteFormulaOverride; rateMode?: RateMode; rates?: ISiteDirectRates | null; hours: SiteHoursBuckets }[] = [];
       const warnings2: IGuardPayrollRun['problems'] = [];
 
@@ -284,10 +301,14 @@ export class GuardPayrollRunService {
           otHours: entryHours?.otHours || 0,
         };
         if (hours.normalHours + hours.sundayHours + hours.otHours === 0) continue;
-        // Hours-only sites carry no assignment row, so they fall back to the guard tier.
-        const entryRole = additionalRoleBySite.get(siteEntry.siteId) || DEFAULT_COMPENSATION_ROLE;
-        const comp = compensations.get(compensationKey(siteEntry.siteId, entryRole));
-        if (!comp) {
+        // Hours-only sites carry no assignment row, so they fall back to the guard post.
+        const entryTier = SiteCompensationService.pickTier(
+          additionalPostBySite.get(siteEntry.siteId) || 'GUARD',
+          guard.gender,
+          compensations,
+          siteEntry.siteId
+        );
+        if (!entryTier.compensation || !entryTier.role) {
           // Warn but keep the guard: they still have a primary-site record to
           // pay. Previously this dropped the ENTIRE record and, since submit
           // blocks on any problem, left the whole run stuck with no way to see
@@ -298,10 +319,20 @@ export class GuardPayrollRunService {
             employeeCode: guard.employeeCode,
             guardName,
             code: 'NO_ADDITIONAL_SITE_COMPENSATION',
-            message: `No ${tierLabel(entryRole)} for additional site "${siteMeta.get(siteEntry.siteId)?.siteName || siteEntry.siteId}" — hours at this site are NOT paid. Configure the rate, then recalculate.`,
+            message: `No rate for additional site "${siteMeta.get(siteEntry.siteId)?.siteName || siteEntry.siteId}" — hours at this site are NOT paid. Configure the rate, then recalculate.`,
           });
           continue;
         }
+        const comp = entryTier.compensation;
+        const entryRole = entryTier.role;
+        additionalRoleBySite.set(siteEntry.siteId, entryRole);
+        if (entryTier.warning) warnings2.push({
+          employeeId: guard._id,
+          employeeCode: guard.employeeCode,
+          guardName,
+          code: 'SITE_RATE_FALLBACK',
+          message: `Additional site "${siteMeta.get(siteEntry.siteId)?.siteName || siteEntry.siteId}": ${entryTier.warning}`,
+        });
         additionalSites.push({
           siteId: siteEntry.siteId,
           role: entryRole,
@@ -314,6 +345,13 @@ export class GuardPayrollRunService {
       }
       guardWarnings.push(...warnings2);
       if (missingCompForAdditional) continue;
+      if (primaryTier.warning) warnings2.push({
+        employeeId: guard._id,
+        employeeCode: guard.employeeCode,
+        guardName,
+        code: 'SITE_RATE_FALLBACK',
+        message: `Primary site: ${primaryTier.warning}`,
+      });
       const contract = contractsByGuard.get(guardKey);
       if (!contract || typeof contract.pensionEnrolled !== 'boolean' || (contract.pensionEnrolled && !pensionRule)) {
         problems.push({ employeeId: guard._id, employeeCode: guard.employeeCode, guardName,
@@ -377,7 +415,6 @@ export class GuardPayrollRunService {
           taxCenter: siteMeta.get(primarySiteId)?.taxCenter || '',
           pensionCenter: siteMeta.get(primarySiteId)?.pensionSite || '',
           ...result.primary,
-          transportPercent: result.primary.transportPercent,
           standardMonthlyHours: result.primary.standardMonthlyHours ?? config.standardMonthlyHours,
           sundayStructuralHours: result.primary.sundayStructuralHours ?? config.sundayStructuralHours,
           basicHourlyDivisor: result.primary.basicHourlyDivisor ?? config.basicHourlyDivisor,
@@ -386,7 +423,7 @@ export class GuardPayrollRunService {
           siteId: site.siteId,
           siteName: siteMeta.get(site.siteId)?.siteName || '',
           siteCode: siteMeta.get(site.siteId)?.siteCode,
-          role: additionalRoleBySite.get(site.siteId) || DEFAULT_COMPENSATION_ROLE,
+          role: (additionalRoleBySite.get(site.siteId) || DEFAULT_COMPENSATION_ROLE) as any,
           compensationAmount: site.compensationAmount,
           otRate: site.otRate,
           normalHours: site.normalHours,
@@ -412,7 +449,7 @@ export class GuardPayrollRunService {
     // Atomically wipe previous calculation (only within the scope) and insert
     // all calculated records in bulk. 'remaining' never deletes: it only adds.
     if (mode === 'full') {
-      await GuardPayrollRecord.deleteMany(scopeSiteId ? { runId: run._id, employeeId: { $in: scopedGuards.map((g) => g._id) } } : { runId: run._id });
+      await GuardPayrollRecord.deleteMany(scopeSiteIds.size ? { runId: run._id, employeeId: { $in: scopedGuards.map((g) => g._id) } } : { runId: run._id });
     }
     const records = recordDocs.length > 0 ? await GuardPayrollRecord.insertMany(recordDocs, { ordered: false }) : [];
 
@@ -449,8 +486,14 @@ export class GuardPayrollRunService {
     // Merge the per-guard NO_ADDITIONAL_SITE_COMPENSATION warnings collected
     // during the loop so they are visible on the run (not swallowed).
     run.problems = [...preservedProblems, ...problems, ...guardWarnings] as IGuardPayrollRun['problems'];
+    const scopeNames = scopeSiteIds.size
+      ? ((await Employee.db.model('Site').find({ _id: { $in: [...scopeSiteIds] } }).select('siteName').lean()) as any[])
+          .map((s) => s.siteName)
+          .sort()
+      : [];
     run.scopeSiteId = scopeSiteId as any;
-    run.scopeSiteName = scopeSiteId ? String((siteMeta as Map<string, any>).get(scopeSiteId.toString())?.siteName || '') : '';
+    run.scopeSiteIds = [...scopeSiteIds].map((id) => new mongoose.Types.ObjectId(id)) as any;
+    run.scopeSiteName = scopeNames.join(', ');
     run.lastCalcMode = mode;
     run.totals = totals as any;
     await run.save();
@@ -460,7 +503,7 @@ export class GuardPayrollRunService {
       action: wasReturned ? 'GUARD_PAYROLL_RECALCULATE' : 'GUARD_PAYROLL_CALCULATE',
       entity: 'GuardPayrollRun',
       entityId: run._id.toString(),
-      newValues: { periodKey, status: run.status, guards: totals.guards, netPay: totals.netPay, problems: problems.length, scope: scopeSiteId?.toString() || 'ALL', mode },
+      newValues: { periodKey, status: run.status, guards: totals.guards, netPay: totals.netPay, problems: problems.length, scope: scopeNames.join(', ') || 'ALL', mode },
       ipAddress: auditCtx?.ip,
       userAgent: auditCtx?.ua,
     });
@@ -518,9 +561,11 @@ export class GuardPayrollRunService {
       const hours = feed.guards.find(h => h.guardId === id);
       const sites = owned.map(a => {
         const site: any = a.siteId, sid = (site?._id || site).toString(), h = hours?.sites.find(s => s.siteId === sid);
-        const role = normalizeCompensationRole(a.role), rate = rates.get(compensationKey(sid, role));
+        const tier = SiteCompensationService.pickTier(a.role, g.gender, rates, sid);
+        const role = tier.role || normalizeCompensationRole(a.role);
+        const rate = tier.compensation;
         if (!h) issues.push({ code: 'MISSING_ATTENDANCE', employeeCode: g.employeeCode, message: `Enter attendance for ${site?.siteName || sid} in ${periodKey}.` });
-        if (!rate) issues.push({ code: 'NO_SITE_COMPENSATION', employeeCode: g.employeeCode, message: `Configure the ${tierLabel(role)} for ${site?.siteName || sid} (${role === 'SUPERVISOR' ? 'site leader' : 'guard'}).` });
+        if (!rate) issues.push({ code: 'NO_SITE_COMPENSATION', employeeCode: g.employeeCode, message: `Configure the ${tierLabel(normalizePost(a.role) === 'GUARD' ? (g.gender === 'FEMALE' ? 'GUARD_FEMALE' : 'GUARD_MALE') : normalizePost(a.role) as any)} for ${site?.siteName || sid}.` });
         return { siteId: sid, siteName: site?.siteName || sid, siteCode: site?.siteCode, role, isPrimary: !!a.isPrimary, compensationAmount: rate?.compensationAmount ?? null,
           normalHours: h?.normalHours ?? 0, sundayHours: h?.sundayHours ?? 0, otHours: h?.otHours ?? 0, source: h?.source || 'MISSING' };
       });
@@ -573,7 +618,11 @@ export class GuardPayrollRunService {
         `Payroll for ${run.periodKey} is ${run.status}. RETURN it for correction before recalculating.`
       );
     }
-    return this.calculate(run.periodKey, userId, auditCtx, { siteId: run.scopeSiteId ? run.scopeSiteId.toString() : null, mode: 'full' });
+    const scopeIds = (run.scopeSiteIds || []).map((id) => String(id));
+    return this.calculate(run.periodKey, userId, auditCtx, {
+      siteIds: scopeIds.length ? scopeIds : run.scopeSiteId ? [run.scopeSiteId.toString()] : null,
+      mode: 'full',
+    });
   }
 
   static async listRuns(filters: { periodKey?: string; status?: string } = {}) {
@@ -626,7 +675,9 @@ export class GuardPayrollRunService {
     const guards = await Employee.find({ category: EmployeeCategory.GUARD, status: { $in: [EmployeeStatus.ACTIVE, EmployeeStatus.CONTRACTED] } }).select('_id').lean();
     const ids = guards.map((g) => g._id);
     const assignments = await PrimarySiteAssignment.find({ guardId: { $in: ids }, effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).select('guardId siteId isPrimary').lean();
-    const scopeSiteKey = run.scopeSiteId ? String(run.scopeSiteId) : null;
+    const scopeKeys = new Set<string>((run.scopeSiteIds || []).map((id) => String(id)));
+    if (run.scopeSiteId) scopeKeys.add(String(run.scopeSiteId));
+    const scopeSiteKey = scopeKeys.size ? [...scopeKeys].join(', ') : null;
     const inScope = new Set<string>();
     const byGuard = new Map<string, any[]>();
     for (const a of assignments) {
@@ -636,8 +687,8 @@ export class GuardPayrollRunService {
     }
     for (const g of guards) {
       const owned = byGuard.get(String(g._id)) || [];
-      if (scopeSiteKey) {
-        const primary = owned.find((a) => a.isPrimary && ((a.siteId as any)?._id || a.siteId).toString() === scopeSiteKey && (!a.effectiveTo || new Date(a.effectiveTo) >= start));
+      if (scopeKeys.size) {
+        const primary = owned.find((a) => a.isPrimary && scopeKeys.has(((a.siteId as any)?._id || a.siteId).toString()) && (!a.effectiveTo || new Date(a.effectiveTo) >= start));
         if (primary) inScope.add(String(g._id));
       } else {
         inScope.add(String(g._id));
@@ -653,7 +704,7 @@ export class GuardPayrollRunService {
     }
     const skipped = run.problems.filter((p) => inScope.has(String(p.employeeId))).length;
     return {
-      scopeSiteId: scopeSiteKey,
+      scopeSiteId: run.scopeSiteIds?.length === 1 ? String(run.scopeSiteIds[0]) : run.scopeSiteId ? String(run.scopeSiteId) : null,
       scopeSiteName: run.scopeSiteName || '',
       guardsInScope: inScope.size,
       calculated,

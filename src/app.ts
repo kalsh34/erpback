@@ -46,6 +46,9 @@ import proformaCompanyRoutes from './modules/marketing/company.routes';
 import proformaSiteRoutes from './modules/marketing/site.routes';
 import serviceRoleRoutes from './modules/marketing/serviceRole.routes';
 import proformaRoutes from './modules/marketing/proforma.routes';
+// AI assistant mapping is commented out on purpose. The module folder stays on
+// disk; uncomment both lines below to switch "Ask Vital" back on.
+// import assistantRoutes from './modules/assistant/assistant.routes';
 
 const app = express();
 
@@ -115,6 +118,11 @@ app.use('/api/marketing/companies', proformaCompanyRoutes);
 app.use('/api/marketing/sites', proformaSiteRoutes);
 app.use('/api/marketing/service-roles', serviceRoleRoutes);
 app.use('/api/marketing/proformas', proformaRoutes);
+
+// AI assistant — read-only natural-language questions over the ERP data.
+// Additive: removing this line (and the module folder) fully disables it.
+// Disabled for now: the route is not mounted, so /api/assistant/* returns 404.
+// app.use('/api/assistant', assistantRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });

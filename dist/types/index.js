@@ -37,6 +37,8 @@ var GuardPosition;
 (function (GuardPosition) {
     GuardPosition["GUARD"] = "GUARD";
     GuardPosition["SITE_LEADER"] = "SITE_LEADER";
+    GuardPosition["SHIFT_LEADER"] = "SHIFT_LEADER";
+    GuardPosition["SUPERVISOR"] = "SUPERVISOR";
 })(GuardPosition || (exports.GuardPosition = GuardPosition = {}));
 var EmploymentType;
 (function (EmploymentType) {
@@ -228,6 +230,9 @@ exports.PERMISSIONS = {
     GUARD_ATTENDANCE_MANAGE: 'guard-attendance.manage',
     GUARD_ATTENDANCE_FUTURE: 'guard-attendance.future',
     GUARD_ATTENDANCE_SELF: 'guard-attendance.self',
+    SOS_RAISE: 'sos.raise',
+    SOS_READ: 'sos.read',
+    SOS_MANAGE: 'sos.manage',
     STAFF_ATTENDANCE_MANAGE: 'staff-attendance.manage',
     GUARD_PAYROLL_READ: 'guard-payroll.read',
     GUARD_PAYROLL_RATES: 'guard-payroll.rates',
@@ -294,6 +299,9 @@ exports.PERMISSIONS = {
     // as explicit role defaults (see ROLE_PERMISSIONS).
     PROFORMA_ISSUE: 'proforma.issue',
     PROFORMA_DISCOUNT: 'proforma.discount',
+    // AI assistant — read-only natural-language questions over the ERP data.
+    // No existing route checks this value, so adding it cannot widen access.
+    ASSISTANT_USE: 'assistant.use',
 };
 /**
  * MODULE ACCESS REGISTRY — the modules an admin can grant or deny per user.
@@ -349,6 +357,9 @@ exports.MODULE_ACCESS = [
             exports.PERMISSIONS.GUARD_ATTENDANCE_MANAGE,
             exports.PERMISSIONS.GUARD_ATTENDANCE_FUTURE,
             exports.PERMISSIONS.GUARD_ATTENDANCE_SELF,
+            exports.PERMISSIONS.SOS_RAISE,
+            exports.PERMISSIONS.SOS_READ,
+            exports.PERMISSIONS.SOS_MANAGE,
             exports.PERMISSIONS.ROTATION_READ,
             exports.PERMISSIONS.ROTATION_MANAGE,
             exports.PERMISSIONS.ROTATION_GENERATE,
@@ -418,6 +429,13 @@ exports.MODULE_ACCESS = [
             exports.PERMISSIONS.SERVICE_MANAGE,
         ],
     },
+    // Opt-in module: admins can grant the assistant per user exactly like any
+    // other module. Without a grant, a user keeps their current access unchanged.
+    {
+        key: 'assistant',
+        label: 'AI Assistant',
+        permissions: [exports.PERMISSIONS.ASSISTANT_USE],
+    },
 ];
 exports.MODULE_ACCESS_KEYS = exports.MODULE_ACCESS.map((m) => m.key);
 // --- Role -> Permission Mapping ---
@@ -428,6 +446,7 @@ exports.MODULE_ACCESS_KEYS = exports.MODULE_ACCESS.map((m) => m.key);
 // GUARD: view own site/payroll info
 exports.ROLE_PERMISSIONS = {
     [UserRole.SUPER_ADMIN]: [
+        exports.PERMISSIONS.ASSISTANT_USE,
         exports.PERMISSIONS.USER_READ,
         exports.PERMISSIONS.USER_CREATE,
         exports.PERMISSIONS.USER_UPDATE,
@@ -505,8 +524,12 @@ exports.ROLE_PERMISSIONS = {
         // proforma approval/issuing and discount approval (see PROFORMA_* comment).
         exports.PERMISSIONS.PROFORMA_ISSUE,
         exports.PERMISSIONS.PROFORMA_DISCOUNT,
+        exports.PERMISSIONS.SOS_RAISE,
+        exports.PERMISSIONS.SOS_READ,
+        exports.PERMISSIONS.SOS_MANAGE,
     ],
     [UserRole.SYSTEM_ADMIN]: [
+        exports.PERMISSIONS.ASSISTANT_USE,
         exports.PERMISSIONS.USER_CREATE,
         exports.PERMISSIONS.USER_UPDATE,
         exports.PERMISSIONS.USER_READ,
@@ -539,6 +562,7 @@ exports.ROLE_PERMISSIONS = {
         exports.PERMISSIONS.PRODUCT_MANAGE,
         exports.PERMISSIONS.GRN_MANAGE,
         exports.PERMISSIONS.BILL_MANAGE,
+        exports.PERMISSIONS.SOS_READ,
     ],
     [UserRole.HR_ADMIN]: [
         exports.PERMISSIONS.USER_READ,
@@ -583,6 +607,8 @@ exports.ROLE_PERMISSIONS = {
         exports.PERMISSIONS.PURCHASE_READ,
         exports.PERMISSIONS.CONTACT_READ,
         exports.PERMISSIONS.PRODUCT_READ,
+        exports.PERMISSIONS.SOS_READ,
+        exports.PERMISSIONS.SOS_MANAGE,
     ],
     [UserRole.FINANCE_OFFICER]: [
         exports.PERMISSIONS.USER_READ,
@@ -650,12 +676,15 @@ exports.ROLE_PERMISSIONS = {
         exports.PERMISSIONS.CONTACT_READ,
         exports.PERMISSIONS.PRODUCT_READ,
         exports.PERMISSIONS.GRN_MANAGE,
+        exports.PERMISSIONS.SOS_READ,
+        exports.PERMISSIONS.SOS_MANAGE,
     ],
     [UserRole.GUARD]: [
         exports.PERMISSIONS.EMPLOYEE_READ,
         exports.PERMISSIONS.SITE_READ,
         exports.PERMISSIONS.GUARD_PAYROLL_READ,
         exports.PERMISSIONS.GUARD_ATTENDANCE_SELF,
+        exports.PERMISSIONS.SOS_RAISE,
     ],
     [UserRole.HEAD]: [
         exports.PERMISSIONS.USER_READ,
@@ -680,6 +709,7 @@ exports.ROLE_PERMISSIONS = {
         exports.PERMISSIONS.PURCHASE_APPROVE,
         exports.PERMISSIONS.CONTACT_READ,
         exports.PERMISSIONS.PRODUCT_READ,
+        exports.PERMISSIONS.SOS_READ,
         // Phase C policy: HEAD is the site's manager-approval role (purchases,
         // rotations, payroll) — it is the authorized proforma approver/issuer and
         // discount approver. Deliberately NOT granted via the marketing bundle.
@@ -704,6 +734,7 @@ exports.ROLE_PERMISSIONS = {
         exports.PERMISSIONS.ROTATION_READ,
         exports.PERMISSIONS.CONTRACT_READ,
         exports.PERMISSIONS.GUARANTOR_READ,
+        exports.PERMISSIONS.SOS_READ,
         // ROTATION_APPROVE intentionally NOT granted: the CEO role is strictly
         // read-only (no business mutations of any kind, rotations included).
     ],

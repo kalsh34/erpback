@@ -13,6 +13,8 @@ export declare class StaffPayrollController {
     static approveRun(req: Request, res: Response, next: NextFunction): Promise<void>;
     static returnRun(req: Request, res: Response, next: NextFunction): Promise<void>;
     static payRun(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static getConfig(_req: Request, res: Response, next: NextFunction): Promise<void>;
+    static updateConfig(req: Request, res: Response, next: NextFunction): Promise<void>;
     static listOvertime(req: Request, res: Response, next: NextFunction): Promise<void>;
     static saveOvertime(req: Request, res: Response, next: NextFunction): Promise<void>;
     static cancelOvertime(req: Request, res: Response, next: NextFunction): Promise<void>;

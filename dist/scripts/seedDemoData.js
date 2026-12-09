@@ -160,7 +160,6 @@ async function seedDemoData() {
         // Realistic 12h-duty pattern: 20–26 duty days → 240–312h.
         const normalHours = 240 + Math.floor(rnd() * 73);
         const sundayHours = rnd() > 0.4 ? 12 * (1 + Math.floor(rnd() * 2)) : 0; // 12 or 24
-        const holidayHours = rnd() > 0.8 ? 12 : 0;
         const changedAt = new Date();
         await GuardMonthlyHours_1.GuardMonthlyHours.create({
             guardId: a.guardId,
@@ -168,13 +167,12 @@ async function seedDemoData() {
             periodKey,
             normalHours,
             sundayHours,
-            holidayHours,
             source: 'HR_MANUAL',
             recordedBy: SYSTEM_USER,
             updatedBy: SYSTEM_USER,
             changeHistory: [{
-                    previous: { normalHours: 0, holidayHours: 0, sundayHours: 0 },
-                    new: { normalHours, holidayHours, sundayHours },
+                    previous: { normalHours: 0, sundayHours: 0, otHours: 0 },
+                    new: { normalHours, sundayHours, otHours: 0 },
                     changedBy: SYSTEM_USER,
                     changedAt,
                 }],

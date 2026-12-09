@@ -23,6 +23,7 @@ const staffAttendance_routes_1 = __importDefault(require("./modules/hr/staffAtte
 const guardShift_routes_1 = __importDefault(require("./modules/hr/guardAttendance/guardShift.routes"));
 const guardAttendance_routes_1 = __importDefault(require("./modules/hr/guardAttendance/guardAttendance.routes"));
 const notification_routes_1 = __importDefault(require("./modules/notifications/notification.routes"));
+const sos_routes_1 = __importDefault(require("./modules/sos/sos.routes"));
 const contract_routes_1 = __importDefault(require("./modules/hr/contracts/contract.routes"));
 const siteNotes_routes_1 = __importDefault(require("./modules/hr/sites/siteNotes.routes"));
 const shift_routes_1 = __importDefault(require("./modules/hr/shifts/shift.routes"));
@@ -48,6 +49,7 @@ const company_routes_2 = __importDefault(require("./modules/marketing/company.ro
 const site_routes_2 = __importDefault(require("./modules/marketing/site.routes"));
 const serviceRole_routes_1 = __importDefault(require("./modules/marketing/serviceRole.routes"));
 const proforma_routes_1 = __importDefault(require("./modules/marketing/proforma.routes"));
+const assistant_routes_1 = __importDefault(require("./modules/assistant/assistant.routes"));
 const app = (0, express_1.default)();
 // CORS_ORIGIN accepts a comma separated list of the frontend origins allowed to
 // call this API, e.g. CORS_ORIGIN=https://my-frontend.onrender.com,http://localhost:3000
@@ -78,6 +80,7 @@ app.use('/api/staff-attendance', staffAttendance_routes_1.default);
 app.use('/api/attendance/shifts', guardShift_routes_1.default); // before /api/attendance so /shifts/* wins over /:id/*
 app.use('/api/attendance', guardAttendance_routes_1.default);
 app.use('/api/notifications', notification_routes_1.default);
+app.use('/api/sos', sos_routes_1.default);
 app.use('/api/contracts', contract_routes_1.default);
 app.use('/api/site-notes', siteNotes_routes_1.default);
 app.use('/api/shifts', shift_routes_1.default);
@@ -107,6 +110,9 @@ app.use('/api/marketing/companies', company_routes_2.default);
 app.use('/api/marketing/sites', site_routes_2.default);
 app.use('/api/marketing/service-roles', serviceRole_routes_1.default);
 app.use('/api/marketing/proformas', proforma_routes_1.default);
+// AI assistant — read-only natural-language questions over the ERP data.
+// Additive: removing this line (and the module folder) fully disables it.
+app.use('/api/assistant', assistant_routes_1.default);
 app.use((_req, res) => {
     res.status(404).json({ success: false, message: 'Route not found' });
 });

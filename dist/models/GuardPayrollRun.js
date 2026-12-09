@@ -52,6 +52,7 @@ const guardPayrollRunSchema = new mongoose_1.Schema({
     calculatedAt: { type: Date },
     inputFingerprint: { type: String },
     scopeSiteId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Site', default: null },
+    scopeSiteIds: { type: [mongoose_1.Schema.Types.ObjectId], ref: 'Site', default: [] },
     scopeSiteName: { type: String, default: '' },
     lastCalcMode: { type: String, enum: ['full', 'remaining'], default: 'full' },
     submittedBy: { type: mongoose_1.Schema.Types.ObjectId, ref: 'User' },

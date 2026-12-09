@@ -14,6 +14,7 @@ export declare class GuardController {
     static updatePayRate(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void>;
     static setHomeSite(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void>;
     static correctAssignment(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void>;
+    static changeAssignmentRole(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void>;
     static setPrimarySite(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void>;
     static previewImport(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void>;
     static executeImport(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void>;

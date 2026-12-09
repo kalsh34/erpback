@@ -1,27 +1,28 @@
 /**
  * GUARD PAYROLL ENGINE — pure calculation functions (no DB access).
  *
- * Approved business rules (2026-10):
+ * Approved business rules (2026-12):
  *
  * PRIMARY SITE (full Guard Site Compensation, from the site's effective-dated
  * compensation amount C):
  *   OT Rate                = C / standardMonthlyHours (240)
  *   Sunday Structural      = OT Rate × sundayStructuralHours (32)
- *   Remaining              = C − Sunday Structural
- *   Transport              = Remaining × transportPercent (20, configurable,
- *                            NOT taxable)  — primary site ONLY
- *   Basic Salary           = Remaining − Transport
+ *   Basic Salary           = C − Sunday Structural
  *   Basic Hourly Rate      = Basic Salary / basicHourlyDivisor (208, NOT 240)
+ *   Transport per hour     = Basic Hourly Rate × transportMultiplier (0.25)
+ *   Transport paid         = normal hours worked × transport per hour
  *
  *   Normal Pay             = Mon–Sat hours × Basic Hourly Rate
  *   OT Pay                 = OT hours (formerly "Sunday hours") × OT Rate
-
- *   Transport is paid when the guard worked at the primary site this month;
- *   a guard with zero attendance earns zero (no automatic full-month pay).
+ *
+ * The transport is paid ON TOP of the compensation: it is no longer cut out of
+ * the agreed amount, and it is no longer a fixed monthly entry. Transport is
+ * paid only for the primary site, follows attendance (zero hours → zero), and
+ * is never taxable.
  *
  * ADDITIONAL SITES (no basic salary, no transport, never the primary rate):
  *   Additional Site Pay    = normal + OT hours at that site × THAT site's OT Rate
-
+ *
  *   Each site is calculated independently, then aggregated.
  *
  * PENSION (user rule 2026-10): primary-site normal pay + actual OT pay.
@@ -39,7 +40,8 @@
  */
 
 export interface PayrollConfigNumbers {
-  transportPercent: number;
+  /** Transport per normal hour = basic hourly rate × this factor (0.25). */
+  transportMultiplier: number;
   standardMonthlyHours: number;
   sundayStructuralHours: number;
   basicHourlyDivisor: number;
@@ -59,7 +61,8 @@ export type SiteRateMode = 'FORMULA' | 'MANUAL';
 export interface SiteDirectRates {
   basicHourlyRate: number;
   otRate: number;
-  transportAmount: number;
+  /** Deprecated: transport follows normal hours now. */
+  transportAmount?: number;
 }
 
 export interface EngineSiteInput {
@@ -98,7 +101,7 @@ export interface PrimarySiteCalculation extends SiteHoursBuckets {
   /** How this site was priced; MANUAL keeps the entered rates on the snapshot. */
   rateMode: SiteRateMode;
   rates?: SiteDirectRates | null;
-  transportPercent: number;
+  transportMultiplier: number;
   /** Formula numbers actually used for this site (global or per-site overrides). */
   standardMonthlyHours: number;
   sundayStructuralHours: number;
@@ -106,6 +109,9 @@ export interface PrimarySiteCalculation extends SiteHoursBuckets {
   otRate: number;
   sundayStructuralAllocation: number;
   remaining: number;
+  /** ETB per normal hour that transport pays. */
+  transportPerHour: number;
+  /** Reference monthly transport (full basic hourly divisor × transport per hour). */
   transportFull: number;
   basicSalary: number;
   basicHourlyRate: number;
@@ -160,7 +166,6 @@ export function computePrimarySite(input: EngineSiteInput, config: PayrollConfig
   let otRate: number;
   let sundayStructuralAllocation: number;
   let remaining: number;
-  let transportFull: number;
   let basicSalary: number;
   let basicHourlyRate: number;
 
@@ -169,25 +174,25 @@ export function computePrimarySite(input: EngineSiteInput, config: PayrollConfig
     // from them only so screens and snapshots keep the monthly view.
     otRate = round4(manualRates.otRate);
     basicHourlyRate = round4(manualRates.basicHourlyRate);
-    transportFull = round2(manualRates.transportAmount);
     sundayStructuralAllocation = round2(otRate * cfg.sundayStructuralHours);
     basicSalary = round2(basicHourlyRate * cfg.basicHourlyDivisor);
-    remaining = round2(basicSalary + transportFull);
+    remaining = basicSalary;
     compensationAmount = round2(remaining + sundayStructuralAllocation);
   } else {
     compensationAmount = input.compensationAmount;
     otRate = round4(compensationAmount / cfg.standardMonthlyHours);
     sundayStructuralAllocation = round2(otRate * cfg.sundayStructuralHours);
+    // Transport is paid on top of the compensation, so it is NOT subtracted here.
     remaining = round2(compensationAmount - sundayStructuralAllocation);
-    transportFull = round2((remaining * cfg.transportPercent) / 100);
-    basicSalary = round2(remaining - transportFull);
+    basicSalary = remaining;
     basicHourlyRate = round4(basicSalary / cfg.basicHourlyDivisor);
   }
 
+  // Transport is driven by the normal hours actually worked at this rate.
+  const transportMultiplier = cfg.transportMultiplier ?? 0;
+  const transportPerHour = round4(basicHourlyRate * transportMultiplier);
+
   const normalPay = round2(hours.normalHours * basicHourlyRate);
-
-
-
 
   // Sunday and OT hours are both paid at the site's OT rate.
   const sundayPay = round2(hours.sundayHours * otRate);
@@ -196,20 +201,23 @@ export function computePrimarySite(input: EngineSiteInput, config: PayrollConfig
 
   // Transport belongs to the primary site and follows attendance: zero hours → zero earnings.
   const hasHours = hours.normalHours + hours.sundayHours + hours.otHours > 0;
-  const transportPaid = hasHours ? transportFull : 0;
+  const transportPaid = hasHours ? round2(hours.normalHours * transportPerHour) : 0;
+  // Reference figure only (a full divisor of normal hours): snapshots and screens.
+  const transportFull = round2(transportPerHour * cfg.basicHourlyDivisor);
 
   return {
     ...hours,
     compensationAmount,
     rateMode: manualRates ? 'MANUAL' : 'FORMULA',
     rates: manualRates,
-    transportPercent: cfg.transportPercent,
+    transportMultiplier,
     standardMonthlyHours: cfg.standardMonthlyHours,
     sundayStructuralHours: cfg.sundayStructuralHours,
     basicHourlyDivisor: cfg.basicHourlyDivisor,
     otRate,
     sundayStructuralAllocation,
     remaining,
+    transportPerHour,
     transportFull,
     basicSalary,
     basicHourlyRate,

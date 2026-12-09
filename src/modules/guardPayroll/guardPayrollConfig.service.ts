@@ -3,9 +3,9 @@ import { ApiError } from '../../common/ApiError';
 
 /**
  * GUARD PAYROLL CONFIG SERVICE — singleton configuration for the engine.
- * Defaults: transport 20%, OT divisor 240, Sunday structural 32h, basic
- * hourly divisor 208. All values are configurable so the owner can change
- * the effective rates later without code changes.
+ * Defaults: transport factor 0.25 of the normal hour rate, OT divisor 240,
+ * Sunday structural 32h, basic hourly divisor 208. All values are configurable
+ * so the owner can change the effective rates later without code changes.
  */
 export class GuardPayrollConfigService {
   /** Fetch the singleton, creating it with defaults on first use. */
@@ -16,6 +16,7 @@ export class GuardPayrollConfigService {
   }
 
   static async update(patch: {
+    transportMultiplier?: number;
     transportPercent?: number;
     standardMonthlyHours?: number;
     sundayStructuralHours?: number;
@@ -23,6 +24,7 @@ export class GuardPayrollConfigService {
     userId: string;
   }): Promise<IGuardPayrollConfig> {
     const checks: [keyof typeof patch, string, number, number][] = [
+      ['transportMultiplier', 'Transport factor', 0, 10],
       ['transportPercent', 'Transport percentage', 0, 100],
       ['standardMonthlyHours', 'Standard monthly hours', 1, 744],
       ['sundayStructuralHours', 'Sunday structural hours', 0, 200],
@@ -36,6 +38,7 @@ export class GuardPayrollConfigService {
     }
 
     const config = await this.get();
+    if (patch.transportMultiplier !== undefined) config.transportMultiplier = patch.transportMultiplier;
     if (patch.transportPercent !== undefined) config.transportPercent = patch.transportPercent;
     if (patch.standardMonthlyHours !== undefined) config.standardMonthlyHours = patch.standardMonthlyHours;
     if (patch.sundayStructuralHours !== undefined) config.sundayStructuralHours = patch.sundayStructuralHours;
@@ -49,7 +52,7 @@ export class GuardPayrollConfigService {
   static async getNumbers() {
     const config = await this.get();
     return {
-      transportPercent: config.transportPercent,
+      transportMultiplier: config.transportMultiplier ?? 0.25,
       standardMonthlyHours: config.standardMonthlyHours,
       sundayStructuralHours: config.sundayStructuralHours,
       basicHourlyDivisor: config.basicHourlyDivisor,

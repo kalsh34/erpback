@@ -91,6 +91,13 @@ export class GuardPayrollController {
     } catch (error) { next(error); }
   }
 
+  /** Create every missing rate tier (five per site) for all active sites. */
+  static async seedCompensationTiers(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.status(201).json({ success: true, data: await SiteCompensationService.seedTiers(userId(req)) });
+    } catch (error) { next(error); }
+  }
+
   // ── Runs & records ─────────────────────────────────────────────────
   static async list(req: Request, res: Response, next: NextFunction) {
     try {
@@ -162,10 +169,12 @@ export class GuardPayrollController {
     try {
       const periodKey = req.body?.periodKey || req.params?.periodKey;
       if (!periodKey) throw ApiError.badRequest('periodKey (YYYY-MM) is required');
-      // Part 2/1: optional primary-site scope and 'remaining' (add-only) mode.
+      // Optional scope: one site, several sites, or all sites; plus 'remaining' mode.
       const siteId = (req.body?.siteId as string | undefined) || null;
+      const rawSiteIds = req.body?.siteIds;
+      const siteIds = Array.isArray(rawSiteIds) ? rawSiteIds.map((s: any) => String(s)) : null;
       const mode = req.body?.mode === 'remaining' ? 'remaining' : 'full';
-      res.status(201).json({ success: true, data: await GuardPayrollRunService.calculate(periodKey, userId(req), auditCtx(req), { siteId, mode }) });
+      res.status(201).json({ success: true, data: await GuardPayrollRunService.calculate(periodKey, userId(req), auditCtx(req), { siteId, siteIds, mode }) });
     } catch (error) { next(error); }
   }
 

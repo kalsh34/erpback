@@ -3,7 +3,6 @@ import { EmployeeStatus, AttendanceSource } from '../../../types';
 export interface AttendanceEntryInput {
     guardId: string;
     hoursWorked: number;
-    isHoliday?: boolean;
     notes?: string;
 }
 export declare class GuardAttendanceService {
@@ -92,12 +91,13 @@ export declare class GuardAttendanceService {
                 _id: import("mongoose").Types.ObjectId;
                 employeeCode: string;
                 firstName: string;
+                middleName: string | undefined;
                 lastName: string;
                 status: EmployeeStatus;
             };
             assignment: {
                 _id: import("mongoose").Types.ObjectId;
-                role: "GUARD" | "SUPERVISOR";
+                role: "GUARD" | "SITE_LEADER" | "SHIFT_LEADER" | "SUPERVISOR";
                 isPrimary: boolean;
                 effectiveFrom: Date;
                 rate: number;
@@ -126,6 +126,7 @@ export declare class GuardAttendanceService {
                 _id: import("mongoose").Types.ObjectId;
                 employeeCode: string;
                 firstName: string;
+                middleName: string | undefined;
                 lastName: string;
                 status: EmployeeStatus;
             };
@@ -139,8 +140,8 @@ export declare class GuardAttendanceService {
                 dayCount: number;
                 siteId: string;
                 normalHours: number;
-                holidayHours: number;
                 sundayHours: number;
+                otHours: number;
                 source: "MONTHLY" | "DAILY";
             }[];
             totalHours: number;
@@ -150,6 +151,7 @@ export declare class GuardAttendanceService {
             _id: import("mongoose").Types.ObjectId;
             employeeCode: string;
             firstName: string;
+            middleName: string | undefined;
             lastName: string;
             status: EmployeeStatus;
         }[];
@@ -165,7 +167,6 @@ export declare class GuardAttendanceService {
         guardId: string;
         siteId: string;
         normalHours: number;
-        holidayHours: number;
         dayCount: any;
     }[]>;
     /** Pre-payroll checks: missing attendance and assignment gaps. */

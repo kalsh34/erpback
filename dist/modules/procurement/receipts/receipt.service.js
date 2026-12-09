@@ -84,9 +84,13 @@ class ReceiptService {
             const receivedQty = item.receivedQuantity || 0;
             if (receivedQty <= 0)
                 continue;
-            const poLine = po.lines.find((l) => l.productId.toString() === item.productId.toString());
+            // Callers may send either a raw ObjectId or a populated product document
+            // (PO detail responses populate lines.productId), so normalise both sides.
+            const idOf = (value) => (value && value._id ? value._id.toString() : value ? value.toString() : '');
+            const itemProductId = idOf(item.productId);
+            const poLine = po.lines.find((l) => idOf(l.productId) === itemProductId);
             if (!poLine) {
-                throw ApiError_1.ApiError.badRequest(`Product ${item.productId} is not part of Purchase Order ${po.poNumber}`);
+                throw ApiError_1.ApiError.badRequest(`Product ${itemProductId} is not part of Purchase Order ${po.poNumber}`);
             }
             const previouslyReceived = poLine.receivedQuantity || 0;
             const remainingBefore = Math.max(0, poLine.quantity - previouslyReceived);

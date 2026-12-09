@@ -7,7 +7,11 @@ export declare class GuardPayrollController {
     static updateConfig(req: Request, res: Response, next: NextFunction): Promise<void>;
     static listCompensations(req: Request, res: Response, next: NextFunction): Promise<void>;
     static createCompensation(req: Request, res: Response, next: NextFunction): Promise<void>;
+    /** Correct an existing rate row in place (amount, date, notes, formula). */
+    static updateCompensation(req: Request, res: Response, next: NextFunction): Promise<void>;
     static deleteCompensation(req: Request, res: Response, next: NextFunction): Promise<void>;
+    /** Create every missing rate tier (five per site) for all active sites. */
+    static seedCompensationTiers(req: Request, res: Response, next: NextFunction): Promise<void>;
     static list(req: Request, res: Response, next: NextFunction): Promise<Response<any, Record<string, any>> | undefined>;
     static createRun(req: Request, res: Response, next: NextFunction): Promise<void>;
     static recalculateRun(req: Request, res: Response, next: NextFunction): Promise<void>;
