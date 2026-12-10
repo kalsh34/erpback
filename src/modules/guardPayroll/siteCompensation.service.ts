@@ -9,6 +9,7 @@ import {
   RateMode,
   COMPENSATION_ROLES,
   DEFAULT_COMPENSATION_ROLE,
+  LEGACY_GUARD_ROLE,
   RATE_MODES,
   DEFAULT_RATE_MODE,
 } from '../../models/GuardSiteCompensation';
@@ -57,6 +58,15 @@ export const normalizeCompensationRole = (role?: string | null): CompensationRol
  * a guard with no gender set (or a site with only one guard rate) falls back to
  * the other guard tier, and the caller records a warning.
  */
+/**
+ * Stored roles that make up one tier. The male guard tier also owns the legacy
+ * 'GUARD' rows, so finding/closing it must look at both names — otherwise a site
+ * ends up with two current male rows (one 'GUARD', one 'GUARD_MALE').
+ */
+export function storedTierRoles(role: CompensationRole): string[] {
+  return role === 'GUARD_MALE' ? [role, LEGACY_GUARD_ROLE] : [role];
+}
+
 export function tierCandidates(post: Post, gender?: string | null): CompensationRole[] {
   if (post !== 'GUARD') return [post];
   if (gender === 'FEMALE') return ['GUARD_FEMALE', 'GUARD_MALE'];
@@ -281,7 +291,24 @@ export class SiteCompensationService {
   static async create(input: { siteId: string; role?: string | null; compensationAmount?: number; rateMode?: string | null; rates?: ISiteDirectRates | null; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
     return payrollTransaction(async () => {
       await Site.updateOne({ _id: input.siteId }, { $inc: { __v: 1 } });
-      return this.createTransactional(input);
+      try {
+        return await this.createTransactional(input);
+      } catch (error) {
+        // Two saves of one tier can overlap (double click, two tabs, a retry).
+        // The loser hits the one-current-row index. Retry once so it amends the
+        // row the winner just wrote, instead of returning a database error.
+        if ((error as { code?: number })?.code !== 11000) throw error;
+        try {
+          return await this.createTransactional(input);
+        } catch (retryError) {
+          if ((retryError as { code?: number })?.code === 11000) {
+            throw ApiError.conflict(
+              `${tierLabel(normalizeCompensationRole(input.role))} was saved by another request at the same moment. Refresh the page and review the rate before you save again.`
+            );
+          }
+          throw retryError;
+        }
+      }
     });
   }
   private static async createTransactional(input: { siteId: string; role?: string | null; compensationAmount?: number; rateMode?: string | null; rates?: ISiteDirectRates | null; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
@@ -296,7 +323,13 @@ export class SiteCompensationService {
     const site = await Site.findById(input.siteId);
     if (!site) throw ApiError.notFound('Site not found');
 
-    const current = await GuardSiteCompensation.findOne({ siteId: input.siteId, role, isCurrent: true });
+    // The male tier also owns the legacy 'GUARD' rows written before the tiers existed.
+    const tierRoles = storedTierRoles(role);
+    const current = await GuardSiteCompensation.findOne({
+      siteId: input.siteId,
+      role: { $in: tierRoles },
+      isCurrent: true,
+    }).sort({ effectiveFrom: -1 });
 
     // The monthly figure: the entered amount (FORMULA), or the monthly value of
     // the entered prices (MANUAL) so every snapshot still carries one number.
@@ -312,8 +345,8 @@ export class SiteCompensationService {
     // retire them so the unique index and lookups stay unambiguous. History rows
     // are never deleted; the row we go on to amend/create remains the rate in force.
     const strayQuery = current
-      ? { siteId: input.siteId, role, isCurrent: true, _id: { $ne: current._id } }
-      : { siteId: input.siteId, role, isCurrent: true };
+      ? { siteId: input.siteId, role: { $in: tierRoles }, isCurrent: true, _id: { $ne: current._id } }
+      : { siteId: input.siteId, role: { $in: tierRoles }, isCurrent: true };
     const strays = await GuardSiteCompensation.updateMany(strayQuery, { $set: { isCurrent: false } });
     if (strays.modifiedCount > 0) {
       console.warn(
@@ -474,7 +507,7 @@ export class SiteCompensationService {
     const ratesChanged = rateMode === 'MANUAL' && ratesKey(rates) !== ratesKey(row.rates);
 
     // ── Neighbours in this tier: a corrected date must stay between them ──
-    const tier = await GuardSiteCompensation.find({ siteId: row.siteId, role }).sort({ effectiveFrom: 1, createdAt: 1 });
+    const tier = await GuardSiteCompensation.find({ siteId: row.siteId, role: { $in: storedTierRoles(role) } }).sort({ effectiveFrom: 1, createdAt: 1 });
     const position = tier.findIndex((r) => String(r._id) === String(row._id));
     const previous = position > 0 ? tier[position - 1] : null;
     const next = position >= 0 ? tier[position + 1] ?? null : null;
@@ -640,7 +673,7 @@ export class SiteCompensationService {
     const normalizedRole = normalizeCompensationRole(role);
     const rows = await GuardSiteCompensation.find({
       siteId,
-      role: normalizedRole,
+      role: { $in: storedTierRoles(normalizedRole) },
       effectiveFrom: { $lte: periodEnd },
       $or: [{ effectiveTo: null }, { effectiveTo: { $gte: periodStart } }],
     }).sort({ effectiveFrom: -1 });
@@ -675,7 +708,13 @@ export class SiteCompensationService {
     for (const row of rows) {
       const role = this.rowRole(row);
       const key = compensationKey(row.siteId.toString(), role);
-      if (result.has(key)) {
+      const existing = result.get(key);
+      if (existing) {
+        // One tier can be stored under two names when old 'GUARD' rows were never
+        // replaced. Rows arrive newest first, so keep the newer one and ignore the
+        // legacy alias instead of stopping the whole payroll.
+        const isLegacy = (value: unknown) => String(value) === LEGACY_GUARD_ROLE;
+        if (isLegacy(row.role) || isLegacy(existing.role)) continue;
         throw ApiError.badRequest(`Site ${row.siteId} has multiple ${tierLabel(role)} rows in this payroll month. Resolve overlapping history or use segmented payroll for a mid-month rate change; no rate was selected arbitrarily.`);
       }
       result.set(key, row);
