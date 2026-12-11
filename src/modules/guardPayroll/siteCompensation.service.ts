@@ -289,27 +289,26 @@ export class SiteCompensationService {
    * is never overwritten, and the other tier is untouched.
    */
   static async create(input: { siteId: string; role?: string | null; compensationAmount?: number; rateMode?: string | null; rates?: ISiteDirectRates | null; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
-    return payrollTransaction(async () => {
-      await Site.updateOne({ _id: input.siteId }, { $inc: { __v: 1 } });
+    // Two saves of one tier can overlap (double click, two tabs, a retry). The
+    // loser hits the one-current-row index, and a duplicate key ABORTS the
+    // transaction it happens in: the retry must run in a NEW transaction, or it
+    // fails with "Transaction with { txnNumber: N } has been aborted".
+    for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        return await this.createTransactional(input);
+        return await payrollTransaction(async () => {
+          await Site.updateOne({ _id: input.siteId }, { $inc: { __v: 1 } });
+          return this.createTransactional(input);
+        });
       } catch (error) {
-        // Two saves of one tier can overlap (double click, two tabs, a retry).
-        // The loser hits the one-current-row index. Retry once so it amends the
-        // row the winner just wrote, instead of returning a database error.
         if ((error as { code?: number })?.code !== 11000) throw error;
-        try {
-          return await this.createTransactional(input);
-        } catch (retryError) {
-          if ((retryError as { code?: number })?.code === 11000) {
-            throw ApiError.conflict(
-              `${tierLabel(normalizeCompensationRole(input.role))} was saved by another request at the same moment. Refresh the page and review the rate before you save again.`
-            );
-          }
-          throw retryError;
+        if (attempt === 2) {
+          throw ApiError.conflict(
+            `${tierLabel(normalizeCompensationRole(input.role))} was saved by another request at the same moment. Refresh the page and review the rate before you save again.`
+          );
         }
       }
-    });
+    }
+    throw ApiError.conflict('The rate could not be saved. Refresh the page and try again.');
   }
   private static async createTransactional(input: { siteId: string; role?: string | null; compensationAmount?: number; rateMode?: string | null; rates?: ISiteDirectRates | null; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
     if (!input.siteId) throw ApiError.badRequest('siteId is required');
