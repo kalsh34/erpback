@@ -18,13 +18,14 @@
  *         = 10,000 + 1,200 + 2,500 = 13,700
  *   Site B: 20 h × 37.50 = 750      Site C: 12 h × 25.00 = 300
  *   GROSS = 14,750
- *   Pension 7%/11% on primary normal 10,000 + OT 1,200 = 11,200 → employee 784,
- *   employer 1,232 (additional 1,050 + transport excluded)
+ *   Pension 7%/11% on the basic salary of the 200 normal hours = 10,000 →
+ *   employee 700, employer 1,100 (Sunday 1,200, additional 1,050 and transport
+ *   excluded)
  *   Taxable = 10,000 + 1,200 + 750 + 300 = 12,250 (transport excluded; employee
  *   pension NOT subtracted — same as the staff calculation)
  *   Staff tax schedule on 12,250 = 300 + 600 + 750 + 2,250×30% = 2,325.00
  *   Deductions: loan installment 500 + penalty 200 = 700
- *   NET = 14,750 − 784 − 2,325 − 700 = 10,941.00
+ *   NET = 14,750 − 700 − 2,325 − 700 = 11,025.00
  */
 import { computeGuardPayroll, computePrimarySite, PayrollConfigNumbers } from '../src/modules/guardPayroll/guardPayrollEngine';
 
@@ -120,13 +121,13 @@ check('Site C OT uses Site C compensation (6000/240)', guardX.additionalSites[1]
 check('Site B earnings (20×37.50)', guardX.additionalSites[0].siteEarnings, 750);
 check('Site C earnings (12×25.00)', guardX.additionalSites[1].siteEarnings, 300);
 check('Gross (13700+750+300)', guardX.grossEarnings, 14750);
-check('Pension base = primary normal + actual Sunday pay (10000+1200)', guardX.pensionBase, 11200);
-check('Employee pension (7% of 11200)', guardX.employeePension, 784);
-check('Employer pension (11% of 11200)', guardX.employerPension, 1232);
+check('Pension base = basic salary for 200 normal hours (200×50)', guardX.pensionBase, 10000);
+check('Employee pension (7% of 10000)', guardX.employeePension, 700);
+check('Employer pension (11% of 10000)', guardX.employerPension, 1100);
 check('Taxable (10000+1200+750+300, transport excluded, no pension relief)', guardX.taxableEarnings, 12250);
 check('Income tax (STAFF schedule on 12250)', guardX.incomeTax, 2325);
 check('Total deductions (500+200)', guardX.totalDeductions, 700);
-check('NET PAY', guardX.netPay, 10941);
+check('NET PAY', guardX.netPay, 11025);
 
 // ─────────────────────────────────────────────────────────────────────
 section('Attendance-driven: zero hours earn zero (no auto full-month pay)');
@@ -159,12 +160,12 @@ const joinedLate = computeGuardPayroll({
 check('Normal pay (60×50)', joinedLate.primary.normalPay, 3000);
 check('Sunday pay (8×50)', joinedLate.primary.sundayPay, 400);
 check('Transport paid (60 normal h × 12.50)', joinedLate.primary.transportPaid, 750);
-check('Pension base = normal + Sunday pay (3000+400)', joinedLate.pensionBase, 3400);
-check('Employee pension (7% of 3400)', joinedLate.employeePension, 238);
-check('Employer pension (11% of 3400)', joinedLate.employerPension, 374);
+check('Pension base = basic salary for 60 normal hours (60×50)', joinedLate.pensionBase, 3000);
+check('Employee pension (7% of 3000)', joinedLate.employeePension, 210);
+check('Employer pension (11% of 3000)', joinedLate.employerPension, 330);
 check('Taxable (3000+400, no pension relief)', joinedLate.taxableEarnings, 3400);
 check('Income tax (staff schedule on 3400 = 15% of 1400)', joinedLate.incomeTax, 210);
-check('Net (4150 − 238 − 210)', joinedLate.netPay, 3702);
+check('Net (4150 − 210 − 210)', joinedLate.netPay, 3730);
 
 // ─────────────────────────────────────────────────────────────────────
 section('Not pension-enrolled: no pension, taxable keeps full salary base');
@@ -181,9 +182,10 @@ check('Pension base = 0', noPension.pensionBase, 0);
 check('Employee pension = 0', noPension.employeePension, 0);
 check('Taxable (10000+1200, full paid base kept)', noPension.taxableEarnings, 11200);
 
-// Sunday attendance is pensionable even without any normal hours. The fixed
-// 32-hour structural allocation must not replace the Sunday hours actually worked.
-section('Pension edge cases: Sunday-only, exclusions, caps and rounding');
+// Pension follows the basic salary of the normal hours only. Sunday and OT pay
+// are never pensionable, and the fixed 32-hour structural allocation must not
+// replace the hours actually worked.
+section('Pension edge cases: normal hours only, exclusions, caps and rounding');
 function pensionCase(hours: { normalHours: number; sundayHours: number; otHours: number },
   overrides: Partial<Parameters<typeof computeGuardPayroll>[0]> = {}) {
   return computeGuardPayroll({
@@ -194,15 +196,15 @@ function pensionCase(hours: { normalHours: number; sundayHours: number; otHours:
   });
 }
 const sundayOnly = pensionCase({ normalHours: 0, sundayHours: 8, otHours: 0 });
-check('Sunday-only base = actual 8×50 (not structural 32×50)', sundayOnly.pensionBase, 400);
-check('Sunday-only employee contribution', sundayOnly.employeePension, 28);
-check('Sunday-only employer contribution', sundayOnly.employerPension, 44);
+check('Sunday-only base = 0 (Sunday pay is not pensionable)', sundayOnly.pensionBase, 0);
+check('Sunday-only employee contribution', sundayOnly.employeePension, 0);
+check('Sunday-only employer contribution', sundayOnly.employerPension, 0);
 const normalOnly = pensionCase({ normalHours: 10, sundayHours: 0, otHours: 0 });
 check('Normal-only base (10×50)', normalOnly.pensionBase, 500);
 const otOnly = pensionCase({ normalHours: 0, sundayHours: 0, otHours: 8 });
-check('OT-only base = actual 8×50', otOnly.pensionBase, 400);
-check('OT-only employee contribution', otOnly.employeePension, 28);
-check('OT-only employer contribution', otOnly.employerPension, 44);
+check('OT-only base = 0 (OT pay is not pensionable)', otOnly.pensionBase, 0);
+check('OT-only employee contribution', otOnly.employeePension, 0);
+check('OT-only employer contribution', otOnly.employerPension, 0);
 const secondaryOnly = pensionCase({ normalHours: 0, sundayHours: 0, otHours: 0 }, {
   additionalSites: [{ siteId: 'siteB', compensationAmount: 9000,
     hours: { normalHours: 0, sundayHours: 8, otHours: 0 } }],
@@ -215,22 +217,22 @@ check('Opt-out employer contribution remains zero', noPension.employerPension, 0
 const capped = pensionCase({ normalHours: 200, sundayHours: 24, otHours: 0 }, {
   pension: { employeePercent: 7, employerPercent: 11, maxPensionableSalary: 9000 },
 });
-check('Maximum applies to combined normal + Sunday pay', capped.pensionBase, 9000);
+check('Maximum applies to the basic salary of 200 normal hours', capped.pensionBase, 9000);
 check('Capped employee contribution', capped.employeePension, 630);
 check('Capped employer contribution', capped.employerPension, 990);
-const minimum = pensionCase({ normalHours: 0, sundayHours: 8, otHours: 0 }, {
+const minimum = pensionCase({ normalHours: 10, sundayHours: 0, otHours: 0 }, {
   pension: { employeePercent: 7, employerPercent: 11, minPensionableSalary: 1000 },
 });
-check('Minimum applies to Sunday-only earnings', minimum.pensionBase, 1000);
+check('Minimum applies to a small basic salary (10×50 → 1000)', minimum.pensionBase, 1000);
 check('Minimum employee contribution', minimum.employeePension, 70);
 const idleWithMinimum = pensionCase({ normalHours: 0, sundayHours: 0, otHours: 0 }, {
   pension: { employeePercent: 7, employerPercent: 11, minPensionableSalary: 1000 },
 });
 check('Minimum never creates pension with zero pensionable attendance', idleWithMinimum.pensionBase, 0);
 const fractional = pensionCase({ normalHours: 3.333, sundayHours: 1.111, otHours: 0 });
-check('Base sums rounded pay components', fractional.pensionBase, 222.2);
-check('Employee pension rounds to cents', fractional.employeePension, 15.55);
-check('Employer pension rounds to cents', fractional.employerPension, 24.44);
+check('Base is the basic pay of the normal hours (3.333×50)', fractional.pensionBase, 166.65);
+check('Employee pension rounds to cents', fractional.employeePension, 11.67);
+check('Employer pension rounds to cents', fractional.employerPension, 18.33);
 
 // ─────────────────────────────────────────────────────────────────────
 // ROLE TIERS — one site, five agreed rates. Work is identical; the tier differs.
@@ -256,11 +258,11 @@ check('Site-leader normal pay (300 × 37.50)', leaderTier.primary.normalPay, 112
 check('Site-leader Sunday pay (60 × 37.50)', leaderTier.primary.sundayPay, 2250);
 check('Male-guard transport (300 normal h × 6.6575)', guardTier.primary.transportPaid, 1997.25);
 check('Site-leader transport (300 normal h × 9.375)', leaderTier.primary.transportPaid, 2812.5);
-check('Site-leader pension base = normal + Sunday (transport excluded)', leaderTier.pensionBase, 13500);
-check('Site-leader employee pension (7%)', leaderTier.employeePension, 945);
+check('Site-leader pension base = basic salary for 300 normal hours (300×37.50)', leaderTier.pensionBase, 11250);
+check('Site-leader employee pension (7%)', leaderTier.employeePension, 787.5);
 check('Site-leader taxable excludes transport', leaderTier.taxableEarnings, 13500);
 check('Site-leader income tax on 13,500', leaderTier.incomeTax, 2700);
-check('Site-leader net (16,312.50 − 945 − 2,700)', leaderTier.netPay, 12667.5);
+check('Site-leader net (16,312.50 − 787.50 − 2,700)', leaderTier.netPay, 12825);
 check('Equal hours, different pay', guardTier.netPay !== leaderTier.netPay, true);
 
 // A tier may carry its own formula (e.g. no transport for the leader post).

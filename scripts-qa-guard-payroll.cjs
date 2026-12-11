@@ -186,7 +186,7 @@ async function main() {
       addExp.push(`${sn}:${tot}h@${ota}`);
     }
     const gross = round2(normalPay + holidayPay + sundayPay + transportPaid + addTotal);
-    const pensionable = round2(normalPay + sundayPay);
+    const pensionable = round2(normalPay);
     const empPen = pensionable > 0 ? round2((pensionable * 7) / 100) : 0;
     const empPenEr = pensionable > 0 ? round2((pensionable * 11) / 100) : 0;
     const taxable = round2(normalPay + holidayPay + sundayPay + addTotal);

@@ -97,7 +97,8 @@ export interface IGuardPayrollRecord extends Document {
   additionalSites: IAdditionalSiteSnapshot[];
   /** Primary + all additional site earnings, before any deduction. */
   grossEarnings: number;
-  /** Primary normal + Sunday + OT pay, subject to pension limits; transport and additional sites excluded. */
+  /** Basic salary of the primary normal hours worked, subject to pension limits;
+   *  Sunday and OT pay, transport and additional sites are excluded. */
   pensionBase: number;
   /** All sites, transport excluded; employee pension is deducted separately. */
   taxableEarnings: number;

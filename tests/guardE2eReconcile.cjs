@@ -17,7 +17,7 @@ const r4 = n => Math.round(n * 10000) / 10000;
   const compensation=primarySite.amount,otRate=r4(compensation/240),structural=r2(otRate*32),remaining=r2(compensation-structural),transport=r2(remaining*0.2),basic=r2(remaining-transport),basicHourly=r4(basic/208);
   const normal=r2(hours.normalHours*basicHourly),sunday=r2(hours.sundayHours*otRate),ot=r2((hours.otHours||0)*otRate);
   const additionalOT=r4(additionalSite.amount/240),additionalHours=extra.normalHours+extra.sundayHours+(extra.otHours||0),additionalPay=r2(additionalHours*additionalOT);
-  const taxable=r2(normal+sunday+ot+additionalPay),gross=r2(taxable+transport),pensionBase=r2(normal+sunday+ot),pension=r2(pensionBase*0.07),employer=r2(pensionBase*0.11);
+  const taxable=r2(normal+sunday+ot+additionalPay),gross=r2(taxable+transport),pensionBase=r2(normal),pension=r2(pensionBase*0.07),employer=r2(pensionBase*0.11);
   // Independent closed-form schedule: fixture bands 0/2000/4000/7000/10000/14000.
   const tax=r2(taxable<=2000?0:taxable<=4000?taxable*.15-300:taxable<=7000?taxable*.20-500:taxable<=10000?taxable*.25-850:taxable<=14000?taxable*.30-1350:taxable*.35-2050);
   const expected={compensation,otRate,structural,remaining,transport,basic,basicHourly,normal,sunday,ot,primaryPay:r2(normal+sunday+ot+transport),additionalCompensation:additionalSite.amount,additionalOT,additionalHours,additionalPay,gross,pensionBase,pension,employer,taxable,tax,other:0,net:r2(gross-pension-tax)};

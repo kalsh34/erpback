@@ -10,7 +10,8 @@
  *   2. calculate the run: one record per seeded guard, no duplicates/problems.
  *   3. independent recomputation of every record from the engine's documented
  *      rules (primary decomposition, each additional site at its own OT rate,
- *      pension 7% of primary normal+Sunday, GUARD tax table, net).
+ *      pension 7% of primary normal pay (basic salary of the worked normal
+ *      hours), GUARD tax table, net).
  *   4. multi-site assertions: additional hours are paid at THAT site's OT rate,
  *      which differs from the primary basic hourly rate.
  *   5. rate sensitivity: amend one site's current rate (same effective date),
@@ -90,7 +91,7 @@ function expectedPay(primaryC, primaryHours, additional, config, taxBrackets, pe
   const additionalTotal = round2(additionalSites.reduce((s, a) => s + a.siteEarnings, 0));
 
   const grossEarnings = round2(normalPay + sundayPay + holidayPay + transportPaid + additionalTotal);
-  const rawPensionBase = round2(normalPay + sundayPay);
+  const rawPensionBase = round2(normalPay);
   let pensionBase = rawPensionBase;
   if (pension) {
     if (pension.minPensionableSalary != null) pensionBase = Math.max(pensionBase, pension.minPensionableSalary);

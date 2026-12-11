@@ -122,7 +122,7 @@ async function main() {
     }, 0));
     const taxable = r2(normalPay + r2(p.sundayHours * ot) + r2((p.otHours || 0) * ot) + additional);
     const gross = r2(taxable + (p.normalHours + p.sundayHours + (p.otHours || 0) > 0 ? transport : 0));
-    const pensionablePay = r2(normalPay + r2(p.sundayHours * ot));
+    const pensionablePay = r2(normalPay);
     const pensionBase = record.snapshot.pensionEnrolled && pensionablePay > 0
       ? r2(Math.min(Math.max(pensionablePay, pension.minPensionableSalary ?? 0), pension.maxPensionableSalary ?? Infinity)) : 0;
     const employeePension = r2(pensionBase * pension.employeePercent / 100);
@@ -322,10 +322,10 @@ async function main() {
   }
   const edgeRun = await Payroll.calculate(edgePeriod, userId);
   const edgeRecord = edgeRun.records.find((r) => r.employeeId.toString() === guard.employeeId.toString()); assert.ok(edgeRecord);
-  const sundayBase = r2(8 * edgeRecord.primarySite.otRate);
-  const expectedSundayBase = edgeRecord.snapshot.pensionEnrolled && sundayBase > 0
-    ? r2(Math.min(Math.max(sundayBase, pension.minPensionableSalary ?? 0), pension.maxPensionableSalary ?? Infinity)) : 0;
-  check('Sunday-only pension base includes Sunday pay', edgeRecord.pensionBase, expectedSundayBase);
+  const edgeBase = r2(edgeRecord.primarySite.normalPay);
+  const expectedSundayBase = edgeRecord.snapshot.pensionEnrolled && edgeBase > 0
+    ? r2(Math.min(Math.max(edgeBase, pension.minPensionableSalary ?? 0), pension.maxPensionableSalary ?? Infinity)) : 0;
+  check('Pension base follows the basic salary of the normal hours', edgeRecord.pensionBase, expectedSundayBase);
   await Contract.updateMany({ employeeId: guard.employeeId }, { $set: { pensionEnrolled: false } });
   const optOut = await Payroll.calculate(edgePeriod, userId);
   check('pension opt-out has zero employee/employer contributions', optOut.records.filter((r) => r.employeeId.toString() === guard.employeeId.toString()).every((r) => r.employeePension === 0 && r.employerPension === 0), true);

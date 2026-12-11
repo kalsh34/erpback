@@ -273,9 +273,11 @@ export function computeGuardPayroll(input: {
   const additionalTotal = round2(additionalSites.reduce((sum, s) => sum + s.siteEarnings, 0));
   const grossEarnings = round2(primary.siteEarnings + additionalTotal);
 
-  // Pension uses actual primary-site normal + Sunday pay, each at its own rate.
-  // Additional sites and transport remain excluded.
-  const pensionablePay = round2(primary.normalPay + primary.sundayPay + primary.otPay);
+  // Pension uses the basic salary of the normal hours actually worked
+  // (basic hourly rate × normal hours). Sunday and OT pay are extra hours at the
+  // site OT rate and are not pensionable. Transport and additional sites are
+  // excluded too.
+  const pensionablePay = round2(primary.normalPay);
   const pensionBase = input.pensionEnrolled && input.pension && pensionablePay > 0
     ? round2(Math.min(Math.max(pensionablePay, input.pension.minPensionableSalary ?? 0), input.pension.maxPensionableSalary ?? Infinity))
     : 0;
