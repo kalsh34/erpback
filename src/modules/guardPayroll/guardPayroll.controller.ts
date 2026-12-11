@@ -184,6 +184,13 @@ export class GuardPayrollController {
     } catch (error) { next(error); }
   }
 
+  /** Delete a wrongly calculated editable run (DRAFT/CALCULATED/RETURNED). */
+  static async deleteRun(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json({ success: true, data: await GuardPayrollRunService.deleteRun(req.params.id, userId(req), auditCtx(req), req.body?.reason) });
+    } catch (error) { next(error); }
+  }
+
   static async listRuns(req: Request, res: Response, next: NextFunction) {
     try {
       res.json({

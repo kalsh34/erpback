@@ -352,12 +352,14 @@ export class GuardPayrollRunService {
         code: 'SITE_RATE_FALLBACK',
         message: `Primary site: ${primaryTier.warning}`,
       });
+      // A missing or incomplete contract no longer blocks pay. The guard is
+      // calculated without pension, and the run shows a warning so the missing
+      // contract and the lost pension can be fixed and the run recalculated.
       const contract = contractsByGuard.get(guardKey);
       if (!contract || typeof contract.pensionEnrolled !== 'boolean' || (contract.pensionEnrolled && !pensionRule)) {
-        problems.push({ employeeId: guard._id, employeeCode: guard.employeeCode, guardName,
-          code: !contract || typeof contract.pensionEnrolled !== 'boolean' ? 'MISSING_PENSION_ENROLLMENT' : 'MISSING_STATUTORY_CONFIG',
-          message: 'Confirm effective contract pension enrollment and the applicable Guard pension rule before calculating.' });
-        continue;
+        guardWarnings.push({ employeeId: guard._id, employeeCode: guard.employeeCode, guardName,
+          code: 'MISSING_PENSION_ENROLLMENT', level: 'WARNING',
+          message: 'No effective contract with pension enrollment for this period — the guard is paid with PENSION NOT APPLIED. Add or correct the contract, then recalculate to add pension.' });
       }
       const warnings: string[] = [];
       if (!contract) {
@@ -485,7 +487,7 @@ export class GuardPayrollRunService {
     run.inputFingerprint = inputFingerprint;
     // Merge the per-guard NO_ADDITIONAL_SITE_COMPENSATION warnings collected
     // during the loop so they are visible on the run (not swallowed).
-    run.problems = [...preservedProblems, ...problems, ...guardWarnings] as IGuardPayrollRun['problems'];
+    run.problems = [...preservedProblems, ...problems, ...guardWarnings.map((w) => ({ ...w, level: 'WARNING' as const }))] as IGuardPayrollRun['problems'];
     const scopeNames = scopeSiteIds.size
       ? ((await Employee.db.model('Site').find({ _id: { $in: [...scopeSiteIds] } }).select('siteName').lean()) as any[])
           .map((s) => s.siteName)
@@ -540,6 +542,7 @@ export class GuardPayrollRunService {
       GuardMonthlyHoursService.getPayrollHours(year, month), StatutoryService.getTaxTableForPeriod(start), StatutoryService.getPensionRuleForPeriod(start), GuardPayrollLockService.getLockInfo(periodKey),
     ]);
     const issues: { code: string; employeeCode?: string; message: string }[] = [];
+    const warnings: { code: string; employeeCode?: string; message: string }[] = [];
     if (!guards.length) issues.push({ code: 'NO_GUARDS', message: 'Register guards and complete their effective contracts before preparing payroll.' });
     if (!tax?.brackets.length) issues.push({ code: 'MISSING_STATUTORY_CONFIG', message: 'Configure an effective Guard income tax table in Payroll Settings.' });
     if (!pension) issues.push({ code: 'MISSING_PENSION_RULE', message: 'Configure an effective Guard pension rule in Payroll Settings.' });
@@ -557,7 +560,10 @@ export class GuardPayrollRunService {
       const resolution = resolveMonthlyPrimary(owned, start, end);
       if (!resolution.assignment) issues.push({ code: resolution.code || 'NO_PRIMARY_SITE', employeeCode: g.employeeCode, message: resolution.message || 'Select exactly one primary site for this period.' });
       const contract = contracts.find(c => c.employeeId.toString() === id);
-      if (!contract || typeof contract.pensionEnrolled !== 'boolean' || (contract.pensionEnrolled && !pension)) issues.push({ code: 'MISSING_PENSION_ENROLLMENT', employeeCode: g.employeeCode, message: 'Confirm the effective contract and pension enrollment/rule.' });
+      // Missing contract or unknown pension enrollment does not skip the guard:
+      // the guard is calculated with pension not applied and is still ready.
+      if (!contract || typeof contract.pensionEnrolled !== 'boolean') warnings.push({ code: 'MISSING_PENSION_ENROLLMENT', employeeCode: g.employeeCode, message: 'No effective contract with pension enrollment — this guard is paid with pension not applied.' });
+      else if (contract.pensionEnrolled && !pension) warnings.push({ code: 'MISSING_STATUTORY_CONFIG', employeeCode: g.employeeCode, message: 'Pension is enrolled but no Guard pension rule is effective — pension will not be applied.' });
       const hours = feed.guards.find(h => h.guardId === id);
       const sites = owned.map(a => {
         const site: any = a.siteId, sid = (site?._id || site).toString(), h = hours?.sites.find(s => s.siteId === sid);
@@ -596,6 +602,7 @@ export class GuardPayrollRunService {
       // exactly which blockers stop the whole run vs skip individual guards.
       readyCount: blockedGuards.size ? guards.length - blockedGuards.size : guards.length,
       runLevel: runLevel.map((i) => ({ code: i.code, message: i.message })),
+      warnings: warnings.map((i) => ({ code: i.code, employeeCode: i.employeeCode, message: i.message })),
       guardIssues: guardIssues.map((g) => ({
         code: g.code,
         message: g.message.split('.')[0],
@@ -866,6 +873,33 @@ export class GuardPayrollRunService {
 
     await this.log(userId, 'GUARD_PAYROLL_RETURN', run, auditCtx, reason.trim());
     return this.getRun(runId);
+  }
+
+  /**
+   * Delete a wrongly made calculation. Only an editable run (DRAFT, CALCULATED,
+   * RETURNED) may be deleted: the guard records and the run go together, and the
+   * deletion is written to the audit log with the period, status and totals.
+   * A submitted, approved or paid run must be RETURNED first, so money that is
+   * already in the approval cycle or already paid is never erased.
+   */
+  static async deleteRun(runId: string, userId: string, auditCtx?: AuditCtx, reason?: string) {
+    return payrollTransaction(() => this.deleteRunTransactional(runId, userId, auditCtx, reason));
+  }
+  private static async deleteRunTransactional(runId: string, userId: string, auditCtx?: AuditCtx, reason?: string) {
+    const run = await this.loadRun(runId);
+    this.assertStatus(run, EDITABLE_STATUSES, 'delete');
+    await this.assertStatusAtSave(runId, EDITABLE_STATUSES, 'delete');
+    const records = await GuardPayrollRecord.countDocuments({ runId: run._id });
+    await this.log(
+      userId,
+      'GUARD_PAYROLL_DELETE',
+      run,
+      auditCtx,
+      reason?.trim() || `Deleted an editable ${run.status} run with ${records} guard record(s).`
+    );
+    await GuardPayrollRecord.deleteMany({ runId: run._id });
+    await GuardPayrollRun.deleteOne({ _id: run._id });
+    return { deleted: true, periodKey: run.periodKey, status: run.status, records };
   }
 
   /** APPROVED → PAID. Final — the run is never re-opened after payment. */
