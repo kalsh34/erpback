@@ -29,7 +29,10 @@ export class GuardPayrollController {
 
   static async readiness(req: Request, res: Response, next: NextFunction) {
     try {
-      res.json({ success: true, data: await GuardPayrollRunService.readiness(String(req.query.periodKey || '')) });
+      const raw = req.query.siteIds;
+      const siteIds = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [])
+        .map((s: any) => String(s).trim()).filter(Boolean);
+      res.json({ success: true, data: await GuardPayrollRunService.readiness(String(req.query.periodKey || ''), { siteIds }) });
     } catch (error) { next(error); }
   }
 

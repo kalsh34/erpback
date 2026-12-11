@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { createHash } from 'node:crypto';
 import { GuardSiteCompensation, ISiteFormulaOverride, ISiteDirectRates, CompensationRole, RateMode, DEFAULT_COMPENSATION_ROLE } from '../../models/GuardSiteCompensation';
 import { EmployeeDeduction } from '../../models/EmployeeDeduction';
-import { resolveMonthlyPrimary } from './assignmentTimeline';
+import { intersectsPeriod, resolveMonthlyPrimary } from './assignmentTimeline';
 import { payrollTransaction } from './payrollTransaction';
 import { GuardPayrollRun, IGuardPayrollRun } from '../../models/GuardPayrollRun';
 import { GuardPayrollRecord } from '../../models/GuardPayrollRecord';
@@ -532,18 +532,32 @@ export class GuardPayrollRunService {
   }
 
   /** Read-only period preflight, using the same canonical site-hours and effective rates as calculation. */
-  static async readiness(periodKey: string) {
+  static async readiness(periodKey: string, options: { siteIds?: string[] } = {}) {
     const { year, month, start, end } = monthWindow(periodKey);
-    const guards = await Employee.find({ category: EmployeeCategory.GUARD, status: { $in: [EmployeeStatus.ACTIVE, EmployeeStatus.CONTRACTED] } }).sort({ employeeCode: 1 });
-    const ids = guards.map(g => g._id);
+    const allGuards = await Employee.find({ category: EmployeeCategory.GUARD, status: { $in: [EmployeeStatus.ACTIVE, EmployeeStatus.CONTRACTED] } }).sort({ employeeCode: 1 });
+    const ids = allGuards.map(g => g._id);
     const [assignments, contracts, feed, tax, pension, lock] = await Promise.all([
       PrimarySiteAssignment.find({ guardId: { $in: ids }, effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).populate('siteId', 'siteName siteCode'),
       Contract.find({ employeeId: { $in: ids }, status: 'ACTIVE', contractStartDate: { $lte: end }, $or: [{ contractEndDate: null }, { contractEndDate: { $gte: start } }] }).sort({ contractStartDate: -1 }),
       GuardMonthlyHoursService.getPayrollHours(year, month), StatutoryService.getTaxTableForPeriod(start), StatutoryService.getPensionRuleForPeriod(start), GuardPayrollLockService.getLockInfo(periodKey),
     ]);
+    // Scope: one or more selected sites. Only guards with an assignment at a
+    // selected site in this period are checked, so the numbers and the blocker
+    // list match the site the user picked.
+    const scopeIds = (options.siteIds || []).map((id) => String(id)).filter((id) => mongoose.Types.ObjectId.isValid(id));
+    const scoped = scopeIds.length > 0;
+    const scopeSet = new Set(scopeIds);
+    const guards = scoped
+      ? allGuards.filter((g) => assignments.some((a) =>
+          a.guardId.toString() === g._id.toString() &&
+          intersectsPeriod(a as any, start, end) &&
+          scopeSet.has(String(((a.siteId as any)?._id || a.siteId)))))
+      : allGuards;
     const issues: { code: string; employeeCode?: string; message: string }[] = [];
     const warnings: { code: string; employeeCode?: string; message: string }[] = [];
-    if (!guards.length) issues.push({ code: 'NO_GUARDS', message: 'Register guards and complete their effective contracts before preparing payroll.' });
+    if (!guards.length) issues.push({ code: 'NO_GUARDS', message: scoped
+      ? `No guard has a site assignment for the selected site in ${periodKey}. Assign guards to this site with an effective date on or before ${start.toISOString().slice(0, 10)}.`
+      : 'Register guards and complete their effective contracts before preparing payroll.' });
     if (!tax?.brackets.length) issues.push({ code: 'MISSING_STATUTORY_CONFIG', message: 'Configure an effective Guard income tax table in Payroll Settings.' });
     if (!pension) issues.push({ code: 'MISSING_PENSION_RULE', message: 'Configure an effective Guard pension rule in Payroll Settings.' });
     const hello = await mongoose.connection.db!.admin().command({ hello: 1 });
@@ -584,13 +598,24 @@ export class GuardPayrollRunService {
     const runLevel = issues.filter((i) => !i.employeeCode);
     const perGuardIssues = issues.filter((i) => i.employeeCode);
     const blockedGuards = new Set(perGuardIssues.map((i) => i.employeeCode));
+    // Group by code and exact message, so a site-specific reason stays specific.
     const grouped = new Map<string, { code: string; message: string; count: number; guards: { employeeCode: string; message: string }[] }>();
     for (const i of perGuardIssues) {
-      const g = grouped.get(i.code);
+      const key = `${i.code}::${i.message}`;
+      const g = grouped.get(key);
       if (g) { g.count += 1; g.guards.push({ employeeCode: i.employeeCode!, message: i.message }); }
-      else grouped.set(i.code, { code: i.code, message: i.message, count: 1, guards: [{ employeeCode: i.employeeCode!, message: i.message }] });
+      else grouped.set(key, { code: i.code, message: i.message, count: 1, guards: [{ employeeCode: i.employeeCode!, message: i.message }] });
     }
     const guardIssues = Array.from(grouped.values()).sort((a, b) => b.count - a.count);
+    // One row per blocked guard, listing every reason, so the user can fix
+    // one guard at a time instead of reading grouped counts.
+    const guardIssueRows = guards
+      .filter((g) => blockedGuards.has(g.employeeCode))
+      .map((g) => ({
+        employeeCode: g.employeeCode,
+        guardName: [g.firstName, g.middleName, g.lastName].filter(Boolean).join(' '),
+        messages: Array.from(new Set(perGuardIssues.filter((i) => i.employeeCode === g.employeeCode).map((i) => i.message))),
+      }));
 
     return {
       periodKey,
@@ -609,6 +634,9 @@ export class GuardPayrollRunService {
         count: g.count,
         guards: g.guards,
       })),
+      guardIssueRows,
+      scoped,
+      scopeSiteIds: scopeIds,
       rows,
     };
   }

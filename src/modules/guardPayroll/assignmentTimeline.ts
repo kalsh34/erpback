@@ -43,7 +43,7 @@ export function primaryOverlaps(rows: AssignmentInterval[]): string[][] {
 export function resolveMonthlyPrimary<T extends AssignmentInterval>(rows: T[], start: Date, end: Date):
   { assignment?: T; code?: string; message?: string } {
   const primary = rows.filter((r) => r.isPrimary && intersectsPeriod(r, start, end));
-  if (!primary.length) return { code: 'NO_PRIMARY_SITE', message: 'No primary site is effective in this payroll period. Correct the assignment history before calculating.' };
+  if (!primary.length) return { code: 'NO_PRIMARY_SITE', message: 'No primary site for this period. Set one primary site with an effective date on or before the first day of the month.' };
   const overlaps = primaryOverlaps(primary);
   if (overlaps.length) return {
     code: 'MULTIPLE_PRIMARY_SITES',
