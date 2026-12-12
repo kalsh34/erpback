@@ -24,6 +24,16 @@ export type RateMode = 'FORMULA' | 'MANUAL';
 export const RATE_MODES: RateMode[] = ['FORMULA', 'MANUAL'];
 export const DEFAULT_RATE_MODE: RateMode = 'FORMULA';
 
+/**
+ * How transport is paid for this post.
+ *   CALCULATED — normal hours × (basic hourly rate × transport factor).
+ *   FIXED      — one ETB amount per month, paid once when the guard has
+ *                primary-site attendance; no hours, no transport.
+ */
+export type TransportMode = 'CALCULATED' | 'FIXED';
+export const TRANSPORT_MODES: TransportMode[] = ['CALCULATED', 'FIXED'];
+export const DEFAULT_TRANSPORT_MODE: TransportMode = 'CALCULATED';
+
 /** Prices entered directly by the payroll officer. Only read when rateMode is MANUAL. */
 export interface ISiteDirectRates {
   /** ETB per normal hour (basic hourly rate). Transport pays 0.25 × this per normal hour. */
@@ -57,6 +67,8 @@ export interface ISiteDirectRates {
  *   Transport per hour     = Basic Hourly Rate × transportMultiplier (0.25)
  *   Transport paid         = normal hours worked × transport per hour
  *                            (not taxable, primary site only)
+ *   OR transportMode FIXED = transportFixedAmount per month, paid once when the
+ *                            guard has primary-site attendance.
  * Transport is paid on top of the compensation; it is no longer taken out of it.
  */
 /**
@@ -88,6 +100,10 @@ export interface IGuardSiteCompensation extends Document {
   rateMode: RateMode;
   /** Prices typed by the payroll officer — only used when rateMode is MANUAL. */
   rates?: ISiteDirectRates | null;
+  /** How transport is paid for this post: calculated per normal hour, or a fixed monthly amount. */
+  transportMode: TransportMode;
+  /** ETB per month when transportMode is FIXED; null when calculated. */
+  transportFixedAmount?: number | null;
   /** Optional per-row formula (divisors / transport %). Missing values fall back to global config. */
   formula?: ISiteFormulaOverride;
   effectiveFrom: Date;
@@ -107,6 +123,10 @@ export interface IGuardSiteCompensation extends Document {
     newRates?: ISiteDirectRates | null;
     previousRateMode?: RateMode | null;
     newRateMode?: RateMode | null;
+    previousTransportMode?: TransportMode | null;
+    newTransportMode?: TransportMode | null;
+    previousTransportFixedAmount?: number | null;
+    newTransportFixedAmount?: number | null;
     /** Set when the effective date itself was corrected, so the move stays traceable. */
     previousEffectiveFrom?: Date | null;
     newEffectiveFrom?: Date | null;
@@ -140,6 +160,8 @@ const guardSiteCompensationSchema = new Schema<IGuardSiteCompensation>(
       },
       default: null,
     },
+    transportMode: { type: String, enum: TRANSPORT_MODES, default: DEFAULT_TRANSPORT_MODE, required: true },
+    transportFixedAmount: { type: Number, min: 0, default: null },
     effectiveFrom: { type: Date, required: true },
     effectiveTo: { type: Date, default: null },
     isCurrent: { type: Boolean, default: true },
@@ -165,6 +187,10 @@ const guardSiteCompensationSchema = new Schema<IGuardSiteCompensation>(
       newRates: { type: Schema.Types.Mixed, default: null },
       previousRateMode: { type: String, enum: RATE_MODES, default: null },
       newRateMode: { type: String, enum: RATE_MODES, default: null },
+      previousTransportMode: { type: String, enum: TRANSPORT_MODES, default: null },
+      newTransportMode: { type: String, enum: TRANSPORT_MODES, default: null },
+      previousTransportFixedAmount: { type: Number, default: null },
+      newTransportFixedAmount: { type: Number, default: null },
       previousEffectiveFrom: { type: Date, default: null },
       newEffectiveFrom: { type: Date, default: null },
       reason: { type: String, trim: true },

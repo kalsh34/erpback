@@ -13,7 +13,7 @@ import { PrimarySiteAssignment } from '../../models/PrimarySiteAssignment';
 import { User } from '../../models/User';
 import { GuardMonthlyHoursService } from '../hr/guardAttendance/monthlyHours.service';
 import { GuardPayrollConfigService } from './guardPayrollConfig.service';
-import { SiteCompensationService, compensationKey, normalizeCompensationRole, normalizeRateMode, normalizePost, tierLabel } from './siteCompensation.service';
+import { SiteCompensationService, compensationKey, normalizeCompensationRole, normalizeRateMode, normalizeTransportMode, normalizePost, tierLabel } from './siteCompensation.service';
 import { GuardPayrollLockService } from './guardPayrollLock.service';
 import { computeGuardPayroll, round2, SiteHoursBuckets } from './guardPayrollEngine';
 import { StatutoryService } from '../payrollCommon/statutory.service';
@@ -379,6 +379,9 @@ export class GuardPayrollRunService {
           // MANUAL: the entered prices price the hours; the amount is a reference.
           rateMode: normalizeRateMode(primaryCompensation.rateMode),
           rates: (primaryCompensation.rates as ISiteDirectRates | null) ?? null,
+          // The site's transport choice: calculated per normal hour, or fixed per month.
+          transportMode: normalizeTransportMode(primaryCompensation.transportMode as string | null),
+          transportFixedAmount: (primaryCompensation.transportFixedAmount as number | null) ?? null,
           hours: hoursForSite(primarySiteId),
         },
         additionalSites,

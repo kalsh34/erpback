@@ -12,6 +12,8 @@ import {
   LEGACY_GUARD_ROLE,
   RATE_MODES,
   DEFAULT_RATE_MODE,
+  TransportMode,
+  DEFAULT_TRANSPORT_MODE,
 } from '../../models/GuardSiteCompensation';
 import { GuardPayrollConfigService } from './guardPayrollConfig.service';
 import { GuardPayrollRecord } from '../../models/GuardPayrollRecord';
@@ -79,6 +81,33 @@ export const normalizeRateMode = (mode?: string | null): RateMode => {
   if ((RATE_MODES as string[]).includes(mode)) return mode as RateMode;
   throw ApiError.badRequest(`Unknown rate mode "${mode}" — expected ${RATE_MODES.join(' or ')}`);
 };
+
+/** Rows written before the transport choice existed pay calculated transport. */
+export const normalizeTransportMode = (mode?: string | null): TransportMode => {
+  if (mode === undefined || mode === null || mode === '') return DEFAULT_TRANSPORT_MODE;
+  if (mode === 'CALCULATED' || mode === 'FIXED') return mode;
+  throw ApiError.badRequest(`Unknown transport mode "${mode}" — expected CALCULATED or FIXED`);
+};
+
+/**
+ * One consistent pair of transport fields:
+ *   CALCULATED → no fixed amount is kept.
+ *   FIXED      → an amount greater than 0 is required.
+ */
+function resolveTransport(
+  mode: string | null | undefined,
+  amount: number | null | undefined,
+  fallbackMode: TransportMode,
+  fallbackAmount: number | null
+): { transportMode: TransportMode; transportFixedAmount: number | null } {
+  const transportMode = normalizeTransportMode(mode ?? fallbackMode);
+  if (transportMode === 'CALCULATED') return { transportMode, transportFixedAmount: null };
+  const raw = amount !== undefined && amount !== null && (amount as any) !== '' ? Number(amount) : fallbackAmount;
+  if (raw === null || raw === undefined || !Number.isFinite(raw) || raw <= 0) {
+    throw ApiError.badRequest('Fixed transport needs an amount greater than 0');
+  }
+  return { transportMode, transportFixedAmount: round2(raw) };
+}
 
 /**
  * Prices entered directly. All three are required: a half-entered rate card
@@ -268,6 +297,8 @@ export class SiteCompensationService {
             compensationAmount: template.compensationAmount,
             rateMode: normalizeRateMode(template.rateMode),
             rates: (template.rates as any) ?? null,
+            transportMode: normalizeTransportMode(template.transportMode as string | null),
+            transportFixedAmount: (template.transportFixedAmount as number | null) ?? null,
             formula: (template.formula as any) ?? undefined,
             effectiveFrom: template.effectiveFrom,
             effectiveTo: null,
@@ -288,7 +319,7 @@ export class SiteCompensationService {
    * row of that same tier is closed the day before the new row starts — history
    * is never overwritten, and the other tier is untouched.
    */
-  static async create(input: { siteId: string; role?: string | null; compensationAmount?: number; rateMode?: string | null; rates?: ISiteDirectRates | null; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
+  static async create(input: { siteId: string; role?: string | null; compensationAmount?: number; rateMode?: string | null; rates?: ISiteDirectRates | null; transportMode?: string | null; transportFixedAmount?: number | null; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
     // Two saves of one tier can overlap (double click, two tabs, a retry). The
     // loser hits the one-current-row index, and a duplicate key ABORTS the
     // transaction it happens in: the retry must run in a NEW transaction, or it
@@ -310,7 +341,7 @@ export class SiteCompensationService {
     }
     throw ApiError.conflict('The rate could not be saved. Refresh the page and try again.');
   }
-  private static async createTransactional(input: { siteId: string; role?: string | null; compensationAmount?: number; rateMode?: string | null; rates?: ISiteDirectRates | null; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
+  private static async createTransactional(input: { siteId: string; role?: string | null; compensationAmount?: number; rateMode?: string | null; rates?: ISiteDirectRates | null; transportMode?: string | null; transportFixedAmount?: number | null; effectiveFrom: string; notes?: string; formula?: ISiteFormulaOverride | null; reason?: string; userId: string }) {
     if (!input.siteId) throw ApiError.badRequest('siteId is required');
     if (!input.effectiveFrom) throw ApiError.badRequest('effectiveFrom is required');
     const effectiveFrom = new Date(input.effectiveFrom);
@@ -318,6 +349,7 @@ export class SiteCompensationService {
     const role = normalizeCompensationRole(input.role);
     const rateMode = normalizeRateMode(input.rateMode);
     const rates = rateMode === 'MANUAL' ? normalizeDirectRates(input.rates) : null;
+    const transport = resolveTransport(input.transportMode, input.transportFixedAmount, DEFAULT_TRANSPORT_MODE, null);
 
     const site = await Site.findById(input.siteId);
     if (!site) throw ApiError.notFound('Site not found');
@@ -358,10 +390,14 @@ export class SiteCompensationService {
     // and keep an audit trail, instead of erroring on every repeated edit.
     if (current && ymd(current.effectiveFrom) === ymd(effectiveFrom)) {
       const currentMode = normalizeRateMode(current.rateMode);
+      const currentTransportMode = normalizeTransportMode(current.transportMode as string | null);
+      const currentTransportAmount = currentTransportMode === 'FIXED' ? (current.transportFixedAmount ?? null) : null;
       const unchanged =
         current.compensationAmount === amount &&
         currentMode === rateMode &&
         ratesKey(current.rates) === ratesKey(rates) &&
+        currentTransportMode === transport.transportMode &&
+        currentTransportAmount === transport.transportFixedAmount &&
         !hasFormulaDelta(current.formula, input.formula);
       if (unchanged) return current; // No effective change — idempotent retry.
       current.changeHistory.push({
@@ -373,6 +409,10 @@ export class SiteCompensationService {
         newRates: (rates as any) || null,
         previousRateMode: currentMode,
         newRateMode: rateMode,
+        previousTransportMode: currentTransportMode,
+        newTransportMode: transport.transportMode,
+        previousTransportFixedAmount: currentTransportAmount,
+        newTransportFixedAmount: transport.transportFixedAmount,
         reason: input.reason || input.notes,
         changedBy: input.userId as any,
         changedAt: new Date(),
@@ -380,6 +420,8 @@ export class SiteCompensationService {
       current.compensationAmount = amount;
       current.rateMode = rateMode;
       current.rates = rates as any;
+      current.transportMode = transport.transportMode;
+      current.transportFixedAmount = transport.transportFixedAmount;
       if (input.formula !== undefined) current.formula = Object.keys(normalizeFormula(input.formula)).length ? normalizeFormula(input.formula) as any : null;
       if (input.notes !== undefined) current.notes = input.notes;
       current.updatedBy = input.userId as any;
@@ -410,6 +452,8 @@ export class SiteCompensationService {
       compensationAmount: amount,
       rateMode,
       rates: rates as any,
+      transportMode: transport.transportMode,
+      transportFixedAmount: transport.transportFixedAmount,
       effectiveFrom,
       effectiveTo: null,
       isCurrent: true,
@@ -435,6 +479,8 @@ export class SiteCompensationService {
       compensationAmount?: number;
       rateMode?: string | null;
       rates?: ISiteDirectRates | null;
+      transportMode?: string | null;
+      transportFixedAmount?: number | null;
       effectiveFrom?: string;
       notes?: string;
       formula?: ISiteFormulaOverride | null;
@@ -451,6 +497,8 @@ export class SiteCompensationService {
       compensationAmount?: number;
       rateMode?: string | null;
       rates?: ISiteDirectRates | null;
+      transportMode?: string | null;
+      transportFixedAmount?: number | null;
       effectiveFrom?: string;
       notes?: string;
       formula?: ISiteFormulaOverride | null;
@@ -473,6 +521,16 @@ export class SiteCompensationService {
           ? normalizeDirectRates(input.rates)
           : normalizeDirectRates(row.rates as ISiteDirectRates | null)
         : null;
+
+    // ── Transport choice ──
+    const currentTransportMode = normalizeTransportMode(row.transportMode as string | null);
+    const currentTransportAmount = currentTransportMode === 'FIXED' ? (row.transportFixedAmount ?? null) : null;
+    const transport = resolveTransport(
+      input.transportMode !== undefined ? input.transportMode : currentTransportMode,
+      input.transportFixedAmount !== undefined ? input.transportFixedAmount : currentTransportAmount,
+      currentTransportMode,
+      currentTransportAmount
+    );
 
     // ── Only the supplied fields change; validate what is there ──
     let amount = row.compensationAmount;
@@ -504,6 +562,9 @@ export class SiteCompensationService {
     }
     const rateModeChanged = rateMode !== currentMode;
     const ratesChanged = rateMode === 'MANUAL' && ratesKey(rates) !== ratesKey(row.rates);
+    const transportChanged =
+      transport.transportMode !== currentTransportMode ||
+      transport.transportFixedAmount !== currentTransportAmount;
 
     // ── Neighbours in this tier: a corrected date must stay between them ──
     const tier = await GuardSiteCompensation.find({ siteId: row.siteId, role: { $in: storedTierRoles(role) } }).sort({ effectiveFrom: 1, createdAt: 1 });
@@ -547,7 +608,8 @@ export class SiteCompensationService {
       notes === row.notes &&
       !formulaChanged &&
       !rateModeChanged &&
-      !ratesChanged
+      !ratesChanged &&
+      !transportChanged
     ) return row;
 
     row.changeHistory.push({
@@ -559,6 +621,10 @@ export class SiteCompensationService {
       newRates: (rates as any) || null,
       previousRateMode: currentMode,
       newRateMode: rateMode,
+      previousTransportMode: currentTransportMode,
+      newTransportMode: transport.transportMode,
+      previousTransportFixedAmount: currentTransportAmount,
+      newTransportFixedAmount: transport.transportFixedAmount,
       previousEffectiveFrom: row.effectiveFrom,
       newEffectiveFrom: newFrom,
       reason: input.reason || input.notes,
@@ -568,6 +634,8 @@ export class SiteCompensationService {
     row.compensationAmount = amount;
     row.rateMode = rateMode;
     row.rates = rates as any;
+    row.transportMode = transport.transportMode;
+    row.transportFixedAmount = transport.transportFixedAmount;
     row.effectiveFrom = newFrom;
     row.effectiveTo = newTo;
     if (input.formula !== undefined) row.formula = nextFormula as any;

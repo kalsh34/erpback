@@ -39,6 +39,10 @@ export interface IPrimarySiteSnapshot {
   rates?: { basicHourlyRate: number; otRate: number; transportAmount?: number } | null;
   /** Deprecated: the old transport % of the remaining amount. */
   transportPercent?: number | null;
+  /** CALCULATED pays per normal hour; FIXED pays one monthly amount. */
+  transportMode?: 'CALCULATED' | 'FIXED';
+  /** ETB per month when transportMode is FIXED. */
+  transportFixedAmount?: number | null;
   /** Transport per normal hour = basic hourly rate × this factor (0.25). */
   transportMultiplier?: number;
   /** ETB paid per normal hour worked, for transport. */
@@ -151,6 +155,8 @@ const guardPayrollRecordSchema = new Schema<IGuardPayrollRecord>(
         default: null,
       },
       transportPercent: { type: Number, default: null },
+      transportMode: { type: String, enum: ['CALCULATED', 'FIXED'], default: 'CALCULATED' },
+      transportFixedAmount: { type: Number, default: null },
       transportMultiplier: { type: Number, default: 0.25 },
       transportPerHour: { type: Number, default: 0 },
       standardMonthlyHours: { type: Number, required: true },

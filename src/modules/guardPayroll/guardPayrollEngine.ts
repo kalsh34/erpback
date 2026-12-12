@@ -12,6 +12,9 @@
  *   Transport per hour     = Basic Hourly Rate × transportMultiplier (0.25)
  *   Transport paid         = normal hours worked × transport per hour
  *
+ *   OR the site pays FIXED transport: one ETB amount per month, paid once when
+ *   the guard has primary-site attendance (no hours → nothing).
+ *
  *   Normal Pay             = Mon–Sat hours × Basic Hourly Rate
  *   OT Pay                 = OT hours (formerly "Sunday hours") × OT Rate
  *
@@ -57,6 +60,9 @@ export interface SiteHoursBuckets {
 /** How a post's prices are established: derived from the agreed amount, or entered. */
 export type SiteRateMode = 'FORMULA' | 'MANUAL';
 
+/** How transport is paid: per normal hour from the formula, or one fixed monthly amount. */
+export type TransportPayMode = 'CALCULATED' | 'FIXED';
+
 /** Prices the payroll officer typed for a post (MANUAL mode). */
 export interface SiteDirectRates {
   basicHourlyRate: number;
@@ -74,6 +80,10 @@ export interface EngineSiteInput {
   /** MANUAL pricing: `rates` are used exactly as entered, not derived. */
   rateMode?: SiteRateMode;
   rates?: SiteDirectRates | null;
+  /** CALCULATED (default) pays per normal hour; FIXED pays one monthly amount. */
+  transportMode?: TransportPayMode;
+  /** ETB per month when transportMode is FIXED. */
+  transportFixedAmount?: number | null;
 }
 
 export interface EngineDeductionInput {
@@ -102,6 +112,10 @@ export interface PrimarySiteCalculation extends SiteHoursBuckets {
   rateMode: SiteRateMode;
   rates?: SiteDirectRates | null;
   transportMultiplier: number;
+  /** How transport was paid on this record. */
+  transportMode: TransportPayMode;
+  /** ETB per month when transportMode is FIXED (null when calculated). */
+  transportFixedAmount: number | null;
   /** Formula numbers actually used for this site (global or per-site overrides). */
   standardMonthlyHours: number;
   sundayStructuralHours: number;
@@ -188,9 +202,14 @@ export function computePrimarySite(input: EngineSiteInput, config: PayrollConfig
     basicHourlyRate = round4(basicSalary / cfg.basicHourlyDivisor);
   }
 
-  // Transport is driven by the normal hours actually worked at this rate.
+  // Transport is driven by the normal hours actually worked at this rate,
+  // unless the site pays one fixed monthly amount instead.
+  const transportMode: TransportPayMode = input.transportMode === 'FIXED' ? 'FIXED' : 'CALCULATED';
+  const transportFixedAmount = transportMode === 'FIXED' && Number(input.transportFixedAmount) > 0
+    ? round2(Number(input.transportFixedAmount))
+    : null;
   const transportMultiplier = cfg.transportMultiplier ?? 0;
-  const transportPerHour = round4(basicHourlyRate * transportMultiplier);
+  const transportPerHour = transportMode === 'FIXED' ? 0 : round4(basicHourlyRate * transportMultiplier);
 
   const normalPay = round2(hours.normalHours * basicHourlyRate);
 
@@ -201,9 +220,16 @@ export function computePrimarySite(input: EngineSiteInput, config: PayrollConfig
 
   // Transport belongs to the primary site and follows attendance: zero hours → zero earnings.
   const hasHours = hours.normalHours + hours.sundayHours + hours.otHours > 0;
-  const transportPaid = hasHours ? round2(hours.normalHours * transportPerHour) : 0;
-  // Reference figure only (a full divisor of normal hours): snapshots and screens.
-  const transportFull = round2(transportPerHour * cfg.basicHourlyDivisor);
+  const transportPaid = !hasHours
+    ? 0
+    : transportMode === 'FIXED'
+      ? (transportFixedAmount ?? 0)
+      : round2(hours.normalHours * transportPerHour);
+  // Reference figure only (a full divisor of normal hours, or the fixed amount):
+  // snapshots and screens.
+  const transportFull = transportMode === 'FIXED'
+    ? (transportFixedAmount ?? 0)
+    : round2(transportPerHour * cfg.basicHourlyDivisor);
 
   return {
     ...hours,
@@ -211,6 +237,8 @@ export function computePrimarySite(input: EngineSiteInput, config: PayrollConfig
     rateMode: manualRates ? 'MANUAL' : 'FORMULA',
     rates: manualRates,
     transportMultiplier,
+    transportMode,
+    transportFixedAmount,
     standardMonthlyHours: cfg.standardMonthlyHours,
     sundayStructuralHours: cfg.sundayStructuralHours,
     basicHourlyDivisor: cfg.basicHourlyDivisor,
