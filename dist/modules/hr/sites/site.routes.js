@@ -37,7 +37,7 @@ router.get('/:id/detail', (0, rbac_1.authorize)(types_1.PERMISSIONS.SITE_READ), 
                 .populate('guardId', 'firstName middleName lastName employeeCode status')
                 .populate('shiftTemplateId', 'name startTime endTime color'),
             PrimarySiteAssignment_1.PrimarySiteAssignment.find(primaryFilter)
-                .populate('guardId', 'firstName middleName lastName employeeCode status')
+                .populate('guardId', 'firstName middleName lastName employeeCode status gender')
                 .sort({ effectiveFrom: -1 }),
             SiteNote_1.SiteNote.find({ siteId })
                 .populate('recordedById', 'firstName middleName lastName')

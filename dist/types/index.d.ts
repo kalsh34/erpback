@@ -242,6 +242,10 @@ export declare const PERMISSIONS: {
     readonly FLEET_MANAGE: "fleet.manage";
     readonly FLEET_ASSIGN: "fleet.assign";
     readonly FLEET_REPORT: "fleet.report";
+    readonly FLEET_FUEL_MANAGE: "fleet.fuel.manage";
+    readonly FLEET_FUEL_APPROVE: "fleet.fuel.approve";
+    readonly FLEET_FUEL_OVERRIDE: "fleet.fuel.override";
+    readonly FLEET_SETTINGS_MANAGE: "fleet.settings.manage";
     readonly PURCHASE_READ: "purchase.read";
     readonly PURCHASE_CREATE: "purchase.create";
     readonly PURCHASE_UPDATE: "purchase.update";

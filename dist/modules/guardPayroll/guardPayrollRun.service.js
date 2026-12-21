@@ -323,12 +323,14 @@ class GuardPayrollRunService {
                     code: 'SITE_RATE_FALLBACK',
                     message: `Primary site: ${primaryTier.warning}`,
                 });
+            // A missing or incomplete contract no longer blocks pay. The guard is
+            // calculated without pension, and the run shows a warning so the missing
+            // contract and the lost pension can be fixed and the run recalculated.
             const contract = contractsByGuard.get(guardKey);
             if (!contract || typeof contract.pensionEnrolled !== 'boolean' || (contract.pensionEnrolled && !pensionRule)) {
-                problems.push({ employeeId: guard._id, employeeCode: guard.employeeCode, guardName,
-                    code: !contract || typeof contract.pensionEnrolled !== 'boolean' ? 'MISSING_PENSION_ENROLLMENT' : 'MISSING_STATUTORY_CONFIG',
-                    message: 'Confirm effective contract pension enrollment and the applicable Guard pension rule before calculating.' });
-                continue;
+                guardWarnings.push({ employeeId: guard._id, employeeCode: guard.employeeCode, guardName,
+                    code: 'MISSING_PENSION_ENROLLMENT', level: 'WARNING',
+                    message: 'No effective contract with pension enrollment for this period — the guard is paid with PENSION NOT APPLIED. Add or correct the contract, then recalculate to add pension.' });
             }
             const warnings = [];
             if (!contract) {
@@ -348,6 +350,9 @@ class GuardPayrollRunService {
                     // MANUAL: the entered prices price the hours; the amount is a reference.
                     rateMode: (0, siteCompensation_service_1.normalizeRateMode)(primaryCompensation.rateMode),
                     rates: primaryCompensation.rates ?? null,
+                    // The site's transport choice: calculated per normal hour, or fixed per month.
+                    transportMode: (0, siteCompensation_service_1.normalizeTransportMode)(primaryCompensation.transportMode),
+                    transportFixedAmount: primaryCompensation.transportFixedAmount ?? null,
                     hours: hoursForSite(primarySiteId),
                 },
                 additionalSites,
@@ -448,7 +453,7 @@ class GuardPayrollRunService {
         run.inputFingerprint = inputFingerprint;
         // Merge the per-guard NO_ADDITIONAL_SITE_COMPENSATION warnings collected
         // during the loop so they are visible on the run (not swallowed).
-        run.problems = [...preservedProblems, ...problems, ...guardWarnings];
+        run.problems = [...preservedProblems, ...problems, ...guardWarnings.map((w) => ({ ...w, level: 'WARNING' }))];
         const scopeNames = scopeSiteIds.size
             ? (await Employee_1.Employee.db.model('Site').find({ _id: { $in: [...scopeSiteIds] } }).select('siteName').lean())
                 .map((s) => s.siteName)
@@ -489,18 +494,32 @@ class GuardPayrollRunService {
         return (0, node_crypto_1.createHash)('sha256').update(JSON.stringify({ guards, hours: canonicalHours, assignments, contracts, rates, deductions, config, tax: tax?.toObject(), pension: pension?.toObject() })).digest('hex');
     }
     /** Read-only period preflight, using the same canonical site-hours and effective rates as calculation. */
-    static async readiness(periodKey) {
+    static async readiness(periodKey, options = {}) {
         const { year, month, start, end } = monthWindow(periodKey);
-        const guards = await Employee_1.Employee.find({ category: types_1.EmployeeCategory.GUARD, status: { $in: [types_1.EmployeeStatus.ACTIVE, types_1.EmployeeStatus.CONTRACTED] } }).sort({ employeeCode: 1 });
-        const ids = guards.map(g => g._id);
+        const allGuards = await Employee_1.Employee.find({ category: types_1.EmployeeCategory.GUARD, status: { $in: [types_1.EmployeeStatus.ACTIVE, types_1.EmployeeStatus.CONTRACTED] } }).sort({ employeeCode: 1 });
+        const ids = allGuards.map(g => g._id);
         const [assignments, contracts, feed, tax, pension, lock] = await Promise.all([
             PrimarySiteAssignment_1.PrimarySiteAssignment.find({ guardId: { $in: ids }, effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).populate('siteId', 'siteName siteCode'),
             Contract_1.Contract.find({ employeeId: { $in: ids }, status: 'ACTIVE', contractStartDate: { $lte: end }, $or: [{ contractEndDate: null }, { contractEndDate: { $gte: start } }] }).sort({ contractStartDate: -1 }),
             monthlyHours_service_1.GuardMonthlyHoursService.getPayrollHours(year, month), statutory_service_1.StatutoryService.getTaxTableForPeriod(start), statutory_service_1.StatutoryService.getPensionRuleForPeriod(start), guardPayrollLock_service_1.GuardPayrollLockService.getLockInfo(periodKey),
         ]);
+        // Scope: one or more selected sites. Only guards with an assignment at a
+        // selected site in this period are checked, so the numbers and the blocker
+        // list match the site the user picked.
+        const scopeIds = (options.siteIds || []).map((id) => String(id)).filter((id) => mongoose_1.default.Types.ObjectId.isValid(id));
+        const scoped = scopeIds.length > 0;
+        const scopeSet = new Set(scopeIds);
+        const guards = scoped
+            ? allGuards.filter((g) => assignments.some((a) => a.guardId.toString() === g._id.toString() &&
+                (0, assignmentTimeline_1.intersectsPeriod)(a, start, end) &&
+                scopeSet.has(String((a.siteId?._id || a.siteId)))))
+            : allGuards;
         const issues = [];
+        const warnings = [];
         if (!guards.length)
-            issues.push({ code: 'NO_GUARDS', message: 'Register guards and complete their effective contracts before preparing payroll.' });
+            issues.push({ code: 'NO_GUARDS', message: scoped
+                    ? `No guard has a site assignment for the selected site in ${periodKey}. Assign guards to this site with an effective date on or before ${start.toISOString().slice(0, 10)}.`
+                    : 'Register guards and complete their effective contracts before preparing payroll.' });
         if (!tax?.brackets.length)
             issues.push({ code: 'MISSING_STATUTORY_CONFIG', message: 'Configure an effective Guard income tax table in Payroll Settings.' });
         if (!pension)
@@ -524,8 +543,12 @@ class GuardPayrollRunService {
             if (!resolution.assignment)
                 issues.push({ code: resolution.code || 'NO_PRIMARY_SITE', employeeCode: g.employeeCode, message: resolution.message || 'Select exactly one primary site for this period.' });
             const contract = contracts.find(c => c.employeeId.toString() === id);
-            if (!contract || typeof contract.pensionEnrolled !== 'boolean' || (contract.pensionEnrolled && !pension))
-                issues.push({ code: 'MISSING_PENSION_ENROLLMENT', employeeCode: g.employeeCode, message: 'Confirm the effective contract and pension enrollment/rule.' });
+            // Missing contract or unknown pension enrollment does not skip the guard:
+            // the guard is calculated with pension not applied and is still ready.
+            if (!contract || typeof contract.pensionEnrolled !== 'boolean')
+                warnings.push({ code: 'MISSING_PENSION_ENROLLMENT', employeeCode: g.employeeCode, message: 'No effective contract with pension enrollment — this guard is paid with pension not applied.' });
+            else if (contract.pensionEnrolled && !pension)
+                warnings.push({ code: 'MISSING_STATUTORY_CONFIG', employeeCode: g.employeeCode, message: 'Pension is enrolled but no Guard pension rule is effective — pension will not be applied.' });
             const hours = feed.guards.find(h => h.guardId === id);
             const sites = owned.map(a => {
                 const site = a.siteId, sid = (site?._id || site).toString(), h = hours?.sites.find(s => s.siteId === sid);
@@ -547,17 +570,28 @@ class GuardPayrollRunService {
         const runLevel = issues.filter((i) => !i.employeeCode);
         const perGuardIssues = issues.filter((i) => i.employeeCode);
         const blockedGuards = new Set(perGuardIssues.map((i) => i.employeeCode));
+        // Group by code and exact message, so a site-specific reason stays specific.
         const grouped = new Map();
         for (const i of perGuardIssues) {
-            const g = grouped.get(i.code);
+            const key = `${i.code}::${i.message}`;
+            const g = grouped.get(key);
             if (g) {
                 g.count += 1;
                 g.guards.push({ employeeCode: i.employeeCode, message: i.message });
             }
             else
-                grouped.set(i.code, { code: i.code, message: i.message, count: 1, guards: [{ employeeCode: i.employeeCode, message: i.message }] });
+                grouped.set(key, { code: i.code, message: i.message, count: 1, guards: [{ employeeCode: i.employeeCode, message: i.message }] });
         }
         const guardIssues = Array.from(grouped.values()).sort((a, b) => b.count - a.count);
+        // One row per blocked guard, listing every reason, so the user can fix
+        // one guard at a time instead of reading grouped counts.
+        const guardIssueRows = guards
+            .filter((g) => blockedGuards.has(g.employeeCode))
+            .map((g) => ({
+            employeeCode: g.employeeCode,
+            guardName: [g.firstName, g.middleName, g.lastName].filter(Boolean).join(' '),
+            messages: Array.from(new Set(perGuardIssues.filter((i) => i.employeeCode === g.employeeCode).map((i) => i.message))),
+        }));
         return {
             periodKey,
             ready: !issues.length,
@@ -568,12 +602,16 @@ class GuardPayrollRunService {
             // exactly which blockers stop the whole run vs skip individual guards.
             readyCount: blockedGuards.size ? guards.length - blockedGuards.size : guards.length,
             runLevel: runLevel.map((i) => ({ code: i.code, message: i.message })),
+            warnings: warnings.map((i) => ({ code: i.code, employeeCode: i.employeeCode, message: i.message })),
             guardIssues: guardIssues.map((g) => ({
                 code: g.code,
                 message: g.message.split('.')[0],
                 count: g.count,
                 guards: g.guards,
             })),
+            guardIssueRows,
+            scoped,
+            scopeSiteIds: scopeIds,
             rows,
         };
     }
@@ -819,6 +857,26 @@ class GuardPayrollRunService {
         }
         await this.log(userId, 'GUARD_PAYROLL_RETURN', run, auditCtx, reason.trim());
         return this.getRun(runId);
+    }
+    /**
+     * Delete a wrongly made calculation. Only an editable run (DRAFT, CALCULATED,
+     * RETURNED) may be deleted: the guard records and the run go together, and the
+     * deletion is written to the audit log with the period, status and totals.
+     * A submitted, approved or paid run must be RETURNED first, so money that is
+     * already in the approval cycle or already paid is never erased.
+     */
+    static async deleteRun(runId, userId, auditCtx, reason) {
+        return (0, payrollTransaction_1.payrollTransaction)(() => this.deleteRunTransactional(runId, userId, auditCtx, reason));
+    }
+    static async deleteRunTransactional(runId, userId, auditCtx, reason) {
+        const run = await this.loadRun(runId);
+        this.assertStatus(run, EDITABLE_STATUSES, 'delete');
+        await this.assertStatusAtSave(runId, EDITABLE_STATUSES, 'delete');
+        const records = await GuardPayrollRecord_1.GuardPayrollRecord.countDocuments({ runId: run._id });
+        await this.log(userId, 'GUARD_PAYROLL_DELETE', run, auditCtx, reason?.trim() || `Deleted an editable ${run.status} run with ${records} guard record(s).`);
+        await GuardPayrollRecord_1.GuardPayrollRecord.deleteMany({ runId: run._id });
+        await GuardPayrollRun_1.GuardPayrollRun.deleteOne({ _id: run._id });
+        return { deleted: true, periodKey: run.periodKey, status: run.status, records };
     }
     /** APPROVED → PAID. Final — the run is never re-opened after payment. */
     static async markPaid(runId, paymentRef, userId, auditCtx) {

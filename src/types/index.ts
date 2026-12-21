@@ -280,6 +280,10 @@ export const PERMISSIONS = {
   FLEET_MANAGE: 'fleet.manage',
   FLEET_ASSIGN: 'fleet.assign',
   FLEET_REPORT: 'fleet.report',
+  FLEET_FUEL_MANAGE: 'fleet.fuel.manage',
+  FLEET_FUEL_APPROVE: 'fleet.fuel.approve',
+  FLEET_FUEL_OVERRIDE: 'fleet.fuel.override',
+  FLEET_SETTINGS_MANAGE: 'fleet.settings.manage',
 
   // Procurement & Purchasing module
   PURCHASE_READ: 'purchase.read',
@@ -427,6 +431,10 @@ export const MODULE_ACCESS: { key: string; label: string; permissions: Permissio
       PERMISSIONS.FLEET_MANAGE,
       PERMISSIONS.FLEET_ASSIGN,
       PERMISSIONS.FLEET_REPORT,
+      PERMISSIONS.FLEET_FUEL_MANAGE,
+      PERMISSIONS.FLEET_FUEL_APPROVE,
+      PERMISSIONS.FLEET_FUEL_OVERRIDE,
+      PERMISSIONS.FLEET_SETTINGS_MANAGE,
     ],
   },
   {

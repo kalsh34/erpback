@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { IGuardSiteCompensation, ISiteFormulaOverride, ISiteDirectRates, CompensationRole, RateMode } from '../../models/GuardSiteCompensation';
+import { IGuardSiteCompensation, ISiteFormulaOverride, ISiteDirectRates, CompensationRole, RateMode, TransportMode } from '../../models/GuardSiteCompensation';
 declare const DAY_MS: number;
 /** Map key for one rate tier: "siteId:GUARD_MALE" / "siteId:SITE_LEADER". */
 export declare const compensationKey: (siteId: string, role: CompensationRole) => string;
@@ -15,9 +15,17 @@ export declare const normalizeCompensationRole: (role?: string | null) => Compen
  * a guard with no gender set (or a site with only one guard rate) falls back to
  * the other guard tier, and the caller records a warning.
  */
+/**
+ * Stored roles that make up one tier. The male guard tier also owns the legacy
+ * 'GUARD' rows, so finding/closing it must look at both names — otherwise a site
+ * ends up with two current male rows (one 'GUARD', one 'GUARD_MALE').
+ */
+export declare function storedTierRoles(role: CompensationRole): string[];
 export declare function tierCandidates(post: Post, gender?: string | null): CompensationRole[];
 /** Rows written before rate modes existed price from the agreed amount. */
 export declare const normalizeRateMode: (mode?: string | null) => RateMode;
+/** Rows written before the transport choice existed pay calculated transport. */
+export declare const normalizeTransportMode: (mode?: string | null) => TransportMode;
 /** Human label used in payroll blockers and readiness rows. */
 export declare const tierLabel: (role: CompensationRole) => string;
 /**
@@ -98,6 +106,8 @@ export declare class SiteCompensationService {
         compensationAmount?: number;
         rateMode?: string | null;
         rates?: ISiteDirectRates | null;
+        transportMode?: string | null;
+        transportFixedAmount?: number | null;
         effectiveFrom: string;
         notes?: string;
         formula?: ISiteFormulaOverride | null;
@@ -122,6 +132,8 @@ export declare class SiteCompensationService {
         compensationAmount?: number;
         rateMode?: string | null;
         rates?: ISiteDirectRates | null;
+        transportMode?: string | null;
+        transportFixedAmount?: number | null;
         effectiveFrom?: string;
         notes?: string;
         formula?: ISiteFormulaOverride | null;

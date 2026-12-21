@@ -12,6 +12,9 @@
  *   Transport per hour     = Basic Hourly Rate × transportMultiplier (0.25)
  *   Transport paid         = normal hours worked × transport per hour
  *
+ *   OR the site pays FIXED transport: one ETB amount per month, paid once when
+ *   the guard has primary-site attendance (no hours → nothing).
+ *
  *   Normal Pay             = Mon–Sat hours × Basic Hourly Rate
  *   OT Pay                 = OT hours (formerly "Sunday hours") × OT Rate
  *
@@ -52,6 +55,8 @@ export interface SiteHoursBuckets {
 }
 /** How a post's prices are established: derived from the agreed amount, or entered. */
 export type SiteRateMode = 'FORMULA' | 'MANUAL';
+/** How transport is paid: per normal hour from the formula, or one fixed monthly amount. */
+export type TransportPayMode = 'CALCULATED' | 'FIXED';
 /** Prices the payroll officer typed for a post (MANUAL mode). */
 export interface SiteDirectRates {
     basicHourlyRate: number;
@@ -68,6 +73,10 @@ export interface EngineSiteInput {
     /** MANUAL pricing: `rates` are used exactly as entered, not derived. */
     rateMode?: SiteRateMode;
     rates?: SiteDirectRates | null;
+    /** CALCULATED (default) pays per normal hour; FIXED pays one monthly amount. */
+    transportMode?: TransportPayMode;
+    /** ETB per month when transportMode is FIXED. */
+    transportFixedAmount?: number | null;
 }
 export interface EngineDeductionInput {
     deductionId: string;
@@ -92,6 +101,10 @@ export interface PrimarySiteCalculation extends SiteHoursBuckets {
     rateMode: SiteRateMode;
     rates?: SiteDirectRates | null;
     transportMultiplier: number;
+    /** How transport was paid on this record. */
+    transportMode: TransportPayMode;
+    /** ETB per month when transportMode is FIXED (null when calculated). */
+    transportFixedAmount: number | null;
     /** Formula numbers actually used for this site (global or per-site overrides). */
     standardMonthlyHours: number;
     sundayStructuralHours: number;

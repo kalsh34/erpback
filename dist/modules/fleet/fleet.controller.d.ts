@@ -18,5 +18,24 @@ export declare class FleetController {
     static createDocument(req: Request, res: Response, next: NextFunction): Promise<void>;
     static deleteDocument(req: Request, res: Response, next: NextFunction): Promise<void>;
     static scanExpiry(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static listFuelLogs(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static getFuelLog(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static createFuelLog(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static updateFuelLog(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static deleteFuelLog(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static submitFuelLog(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static approveFuelLog(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static rejectFuelLog(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static uploadReceipt(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static listAnomalies(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static reviewAnomaly(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static getSettings(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static updateSettings(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static resetSettings(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static listPrices(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static resolvePrice(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static createPrice(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static updatePrice(req: Request, res: Response, next: NextFunction): Promise<void>;
+    static deletePrice(req: Request, res: Response, next: NextFunction): Promise<void>;
 }
 //# sourceMappingURL=fleet.controller.d.ts.map

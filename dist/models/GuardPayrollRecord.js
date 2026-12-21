@@ -67,6 +67,8 @@ const guardPayrollRecordSchema = new mongoose_1.Schema({
             default: null,
         },
         transportPercent: { type: Number, default: null },
+        transportMode: { type: String, enum: ['CALCULATED', 'FIXED'], default: 'CALCULATED' },
+        transportFixedAmount: { type: Number, default: null },
         transportMultiplier: { type: Number, default: 0.25 },
         transportPerHour: { type: Number, default: 0 },
         standardMonthlyHours: { type: Number, required: true },

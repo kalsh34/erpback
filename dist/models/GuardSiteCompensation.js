@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.GuardSiteCompensation = exports.DEFAULT_RATE_MODE = exports.RATE_MODES = exports.STORED_COMPENSATION_ROLES = exports.LEGACY_GUARD_ROLE = exports.DEFAULT_COMPENSATION_ROLE = exports.COMPENSATION_ROLES = void 0;
+exports.GuardSiteCompensation = exports.DEFAULT_TRANSPORT_MODE = exports.TRANSPORT_MODES = exports.DEFAULT_RATE_MODE = exports.RATE_MODES = exports.STORED_COMPENSATION_ROLES = exports.LEGACY_GUARD_ROLE = exports.DEFAULT_COMPENSATION_ROLE = exports.COMPENSATION_ROLES = void 0;
 const mongoose_1 = __importStar(require("mongoose"));
 exports.COMPENSATION_ROLES = ['GUARD_MALE', 'GUARD_FEMALE', 'SITE_LEADER', 'SHIFT_LEADER', 'SUPERVISOR'];
 exports.DEFAULT_COMPENSATION_ROLE = 'GUARD_MALE';
@@ -42,6 +42,8 @@ exports.LEGACY_GUARD_ROLE = 'GUARD';
 exports.STORED_COMPENSATION_ROLES = [...exports.COMPENSATION_ROLES, exports.LEGACY_GUARD_ROLE];
 exports.RATE_MODES = ['FORMULA', 'MANUAL'];
 exports.DEFAULT_RATE_MODE = 'FORMULA';
+exports.TRANSPORT_MODES = ['CALCULATED', 'FIXED'];
+exports.DEFAULT_TRANSPORT_MODE = 'CALCULATED';
 const guardSiteCompensationSchema = new mongoose_1.Schema({
     siteId: { type: mongoose_1.Schema.Types.ObjectId, ref: 'Site', required: true },
     role: { type: String, enum: exports.STORED_COMPENSATION_ROLES, default: exports.DEFAULT_COMPENSATION_ROLE, required: true },
@@ -63,6 +65,8 @@ const guardSiteCompensationSchema = new mongoose_1.Schema({
         },
         default: null,
     },
+    transportMode: { type: String, enum: exports.TRANSPORT_MODES, default: exports.DEFAULT_TRANSPORT_MODE, required: true },
+    transportFixedAmount: { type: Number, min: 0, default: null },
     effectiveFrom: { type: Date, required: true },
     effectiveTo: { type: Date, default: null },
     isCurrent: { type: Boolean, default: true },
@@ -88,6 +92,10 @@ const guardSiteCompensationSchema = new mongoose_1.Schema({
             newRates: { type: mongoose_1.Schema.Types.Mixed, default: null },
             previousRateMode: { type: String, enum: exports.RATE_MODES, default: null },
             newRateMode: { type: String, enum: exports.RATE_MODES, default: null },
+            previousTransportMode: { type: String, enum: exports.TRANSPORT_MODES, default: null },
+            newTransportMode: { type: String, enum: exports.TRANSPORT_MODES, default: null },
+            previousTransportFixedAmount: { type: Number, default: null },
+            newTransportFixedAmount: { type: Number, default: null },
             previousEffectiveFrom: { type: Date, default: null },
             newEffectiveFrom: { type: Date, default: null },
             reason: { type: String, trim: true },

@@ -34,7 +34,10 @@ class GuardPayrollController {
     }
     static async readiness(req, res, next) {
         try {
-            res.json({ success: true, data: await guardPayrollRun_service_1.GuardPayrollRunService.readiness(String(req.query.periodKey || '')) });
+            const raw = req.query.siteIds;
+            const siteIds = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [])
+                .map((s) => String(s).trim()).filter(Boolean);
+            res.json({ success: true, data: await guardPayrollRun_service_1.GuardPayrollRunService.readiness(String(req.query.periodKey || ''), { siteIds }) });
         }
         catch (error) {
             next(error);
@@ -85,11 +88,13 @@ class GuardPayrollController {
     /** Correct an existing rate row in place (amount, date, notes, formula). */
     static async updateCompensation(req, res, next) {
         try {
-            const { compensationAmount, rateMode, rates, effectiveFrom, notes, formula, reason } = req.body || {};
+            const { compensationAmount, rateMode, rates, transportMode, transportFixedAmount, effectiveFrom, notes, formula, reason } = req.body || {};
             const doc = await siteCompensation_service_1.SiteCompensationService.update(req.params.id, {
                 compensationAmount,
                 rateMode,
                 rates,
+                transportMode,
+                transportFixedAmount,
                 effectiveFrom,
                 notes,
                 formula,
@@ -204,6 +209,15 @@ class GuardPayrollController {
     static async recalculateRun(req, res, next) {
         try {
             res.json({ success: true, data: await guardPayrollRun_service_1.GuardPayrollRunService.recalculate(req.params.id, userId(req), auditCtx(req)) });
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    /** Delete a wrongly calculated editable run (DRAFT/CALCULATED/RETURNED). */
+    static async deleteRun(req, res, next) {
+        try {
+            res.json({ success: true, data: await guardPayrollRun_service_1.GuardPayrollRunService.deleteRun(req.params.id, userId(req), auditCtx(req), req.body?.reason) });
         }
         catch (error) {
             next(error);

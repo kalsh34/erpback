@@ -70,6 +70,7 @@ const guardPayrollRunSchema = new mongoose_1.Schema({
             guardName: { type: String },
             code: { type: String, required: true },
             message: { type: String, required: true },
+            level: { type: String, enum: ['BLOCKER', 'WARNING'], default: 'BLOCKER' },
         }],
     returnHistory: [{
             reason: { type: String, required: true, trim: true },

@@ -71,6 +71,8 @@ export declare class GuardPayrollRunService {
                         transportAmount?: number;
                     } | null;
                     transportPercent?: number | null;
+                    transportMode?: "CALCULATED" | "FIXED";
+                    transportFixedAmount?: number | null;
                     transportMultiplier?: number;
                     transportPerHour?: number;
                     standardMonthlyHours: number;
@@ -116,13 +118,16 @@ export declare class GuardPayrollRunService {
             guardName?: string;
             code: string;
             message: string;
+            level?: "BLOCKER" | "WARNING";
         }[];
     }>;
     private static calculateTransactional;
     /** Stable digest of authoritative inputs; an editable calculation may become stale. */
     private static inputFingerprint;
     /** Read-only period preflight, using the same canonical site-hours and effective rates as calculation. */
-    static readiness(periodKey: string): Promise<{
+    static readiness(periodKey: string, options?: {
+        siteIds?: string[];
+    }): Promise<{
         periodKey: string;
         ready: boolean;
         guardCount: number;
@@ -141,6 +146,11 @@ export declare class GuardPayrollRunService {
             code: string;
             message: string;
         }[];
+        warnings: {
+            code: string;
+            employeeCode: string | undefined;
+            message: string;
+        }[];
         guardIssues: {
             code: string;
             message: string;
@@ -150,6 +160,13 @@ export declare class GuardPayrollRunService {
                 message: string;
             }[];
         }[];
+        guardIssueRows: {
+            employeeCode: string;
+            guardName: string;
+            messages: string[];
+        }[];
+        scoped: boolean;
+        scopeSiteIds: string[];
         rows: {
             employeeId: string;
             employeeCode: string;
@@ -218,6 +235,8 @@ export declare class GuardPayrollRunService {
                         transportAmount?: number;
                     } | null;
                     transportPercent?: number | null;
+                    transportMode?: "CALCULATED" | "FIXED";
+                    transportFixedAmount?: number | null;
                     transportMultiplier?: number;
                     transportPerHour?: number;
                     standardMonthlyHours: number;
@@ -263,6 +282,7 @@ export declare class GuardPayrollRunService {
             guardName?: string;
             code: string;
             message: string;
+            level?: "BLOCKER" | "WARNING";
         }[];
     }>;
     static listRuns(filters?: {
@@ -322,6 +342,8 @@ export declare class GuardPayrollRunService {
                         transportAmount?: number;
                     } | null;
                     transportPercent?: number | null;
+                    transportMode?: "CALCULATED" | "FIXED";
+                    transportFixedAmount?: number | null;
                     transportMultiplier?: number;
                     transportPerHour?: number;
                     standardMonthlyHours: number;
@@ -367,6 +389,7 @@ export declare class GuardPayrollRunService {
             guardName?: string;
             code: string;
             message: string;
+            level?: "BLOCKER" | "WARNING";
         }[];
     }>;
     /**
@@ -451,6 +474,8 @@ export declare class GuardPayrollRunService {
                         transportAmount?: number;
                     } | null;
                     transportPercent?: number | null;
+                    transportMode?: "CALCULATED" | "FIXED";
+                    transportFixedAmount?: number | null;
                     transportMultiplier?: number;
                     transportPerHour?: number;
                     standardMonthlyHours: number;
@@ -496,6 +521,7 @@ export declare class GuardPayrollRunService {
             guardName?: string;
             code: string;
             message: string;
+            level?: "BLOCKER" | "WARNING";
         }[];
     }>;
     private static submitTransactional;
@@ -549,6 +575,8 @@ export declare class GuardPayrollRunService {
                         transportAmount?: number;
                     } | null;
                     transportPercent?: number | null;
+                    transportMode?: "CALCULATED" | "FIXED";
+                    transportFixedAmount?: number | null;
                     transportMultiplier?: number;
                     transportPerHour?: number;
                     standardMonthlyHours: number;
@@ -594,6 +622,7 @@ export declare class GuardPayrollRunService {
             guardName?: string;
             code: string;
             message: string;
+            level?: "BLOCKER" | "WARNING";
         }[];
     }>;
     private static checkTransactional;
@@ -647,6 +676,8 @@ export declare class GuardPayrollRunService {
                         transportAmount?: number;
                     } | null;
                     transportPercent?: number | null;
+                    transportMode?: "CALCULATED" | "FIXED";
+                    transportFixedAmount?: number | null;
                     transportMultiplier?: number;
                     transportPerHour?: number;
                     standardMonthlyHours: number;
@@ -692,6 +723,7 @@ export declare class GuardPayrollRunService {
             guardName?: string;
             code: string;
             message: string;
+            level?: "BLOCKER" | "WARNING";
         }[];
     }>;
     private static approveTransactional;
@@ -748,6 +780,8 @@ export declare class GuardPayrollRunService {
                         transportAmount?: number;
                     } | null;
                     transportPercent?: number | null;
+                    transportMode?: "CALCULATED" | "FIXED";
+                    transportFixedAmount?: number | null;
                     transportMultiplier?: number;
                     transportPerHour?: number;
                     standardMonthlyHours: number;
@@ -793,9 +827,24 @@ export declare class GuardPayrollRunService {
             guardName?: string;
             code: string;
             message: string;
+            level?: "BLOCKER" | "WARNING";
         }[];
     }>;
     private static returnTransactional;
+    /**
+     * Delete a wrongly made calculation. Only an editable run (DRAFT, CALCULATED,
+     * RETURNED) may be deleted: the guard records and the run go together, and the
+     * deletion is written to the audit log with the period, status and totals.
+     * A submitted, approved or paid run must be RETURNED first, so money that is
+     * already in the approval cycle or already paid is never erased.
+     */
+    static deleteRun(runId: string, userId: string, auditCtx?: AuditCtx, reason?: string): Promise<{
+        deleted: boolean;
+        periodKey: string;
+        status: PayrollRecordStatus;
+        records: number;
+    }>;
+    private static deleteRunTransactional;
     /** APPROVED → PAID. Final — the run is never re-opened after payment. */
     static markPaid(runId: string, paymentRef: string | undefined, userId: string, auditCtx?: AuditCtx): Promise<{
         run: mongoose.Document<unknown, {}, IGuardPayrollRun, {}, {}> & IGuardPayrollRun & Required<{
@@ -846,6 +895,8 @@ export declare class GuardPayrollRunService {
                         transportAmount?: number;
                     } | null;
                     transportPercent?: number | null;
+                    transportMode?: "CALCULATED" | "FIXED";
+                    transportFixedAmount?: number | null;
                     transportMultiplier?: number;
                     transportPerHour?: number;
                     standardMonthlyHours: number;
@@ -891,6 +942,7 @@ export declare class GuardPayrollRunService {
             guardName?: string;
             code: string;
             message: string;
+            level?: "BLOCKER" | "WARNING";
         }[];
     }>;
     /**
@@ -965,6 +1017,8 @@ export declare class GuardPayrollRunService {
                     transportAmount?: number;
                 } | null;
                 transportPercent?: number | null;
+                transportMode?: "CALCULATED" | "FIXED";
+                transportFixedAmount?: number | null;
                 transportMultiplier?: number;
                 transportPerHour?: number;
                 standardMonthlyHours: number;

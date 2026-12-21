@@ -33,13 +33,15 @@ export interface IGuardPayrollRun extends Document {
     paidBy?: mongoose.Types.ObjectId;
     paidAt?: Date;
     paymentRef?: string;
-    /** Guards that could not be calculated, with the reason (e.g. no primary site). */
+    /** Guards that could not be calculated, with the reason (e.g. no primary site).
+     *  WARNING entries were calculated anyway (e.g. no contract, pension not applied). */
     problems: {
         employeeId: mongoose.Types.ObjectId;
         employeeCode?: string;
         guardName?: string;
         code: string;
         message: string;
+        level?: 'BLOCKER' | 'WARNING';
     }[];
     /** Audit trail of RETURN-for-correction actions. */
     returnHistory: {

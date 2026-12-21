@@ -49,7 +49,9 @@ const company_routes_2 = __importDefault(require("./modules/marketing/company.ro
 const site_routes_2 = __importDefault(require("./modules/marketing/site.routes"));
 const serviceRole_routes_1 = __importDefault(require("./modules/marketing/serviceRole.routes"));
 const proforma_routes_1 = __importDefault(require("./modules/marketing/proforma.routes"));
-const assistant_routes_1 = __importDefault(require("./modules/assistant/assistant.routes"));
+// AI assistant mapping is commented out on purpose. The module folder stays on
+// disk; uncomment both lines below to switch "Ask Vital" back on.
+// import assistantRoutes from './modules/assistant/assistant.routes';
 const app = (0, express_1.default)();
 // CORS_ORIGIN accepts a comma separated list of the frontend origins allowed to
 // call this API, e.g. CORS_ORIGIN=https://my-frontend.onrender.com,http://localhost:3000
@@ -112,7 +114,8 @@ app.use('/api/marketing/service-roles', serviceRole_routes_1.default);
 app.use('/api/marketing/proformas', proforma_routes_1.default);
 // AI assistant — read-only natural-language questions over the ERP data.
 // Additive: removing this line (and the module folder) fully disables it.
-app.use('/api/assistant', assistant_routes_1.default);
+// Disabled for now: the route is not mounted, so /api/assistant/* returns 404.
+// app.use('/api/assistant', assistantRoutes);
 app.use((_req, res) => {
     res.status(404).json({ success: false, message: 'Route not found' });
 });

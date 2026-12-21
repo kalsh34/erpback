@@ -31,6 +31,27 @@ export declare enum MaintenanceStatus {
     COMPLETED = "COMPLETED",
     CANCELLED = "CANCELLED"
 }
+export declare enum FuelLogStatus {
+    DRAFT = "DRAFT",
+    SUBMITTED = "SUBMITTED",
+    APPROVED = "APPROVED",
+    REJECTED = "REJECTED"
+}
+export declare enum AnomalySeverity {
+    LOW = "LOW",
+    MEDIUM = "MEDIUM",
+    HIGH = "HIGH"
+}
+export declare enum AnomalyStatus {
+    OPEN = "OPEN",
+    CONFIRMED = "CONFIRMED",
+    DISMISSED = "DISMISSED"
+}
+export declare enum ConsumptionDisplay {
+    BOTH = "BOTH",
+    KM_PER_L = "KM_PER_L",
+    L_PER_100KM = "L_PER_100KM"
+}
 export interface IVehicle extends Document {
     plateNumber: string;
     make: string;
@@ -43,6 +64,14 @@ export interface IVehicle extends Document {
     status: VehicleStatus;
     assignedSiteId?: mongoose.Types.ObjectId | null;
     currentOdometer?: number;
+    /** Fuel tank capacity in liters. Used to reject impossible fill volumes. */
+    tankCapacity?: number;
+    /** Expected fuel economy baseline in km/L. Used for consumption anomaly flags. */
+    baselineKmPerL?: number;
+    /** When the current status was set. Used to date-check fuel anomalies. */
+    statusChangedAt?: Date;
+    /** Monotonic counter used to serialize fuel-chain recomputes per vehicle. */
+    fuelChainVersion: number;
     notes?: string;
     createdBy: mongoose.Types.ObjectId;
     createdAt: Date;
@@ -95,6 +124,81 @@ export interface IVehicleDocument extends Document {
     createdAt: Date;
     updatedAt: Date;
 }
+export interface IFuelAnomaly {
+    code: string;
+    severity: AnomalySeverity;
+    message: string;
+    details?: Record<string, unknown>;
+    status: AnomalyStatus;
+    note?: string;
+    reviewedBy?: mongoose.Types.ObjectId;
+    reviewedAt?: Date;
+}
+export interface IFuelLog extends Document {
+    vehicleId: mongoose.Types.ObjectId;
+    driverId?: mongoose.Types.ObjectId | null;
+    /** Gregorian calendar date of the fill (stored at local midnight). */
+    date: Date;
+    /** Optional local time in HH:mm. Used for working-hours anomaly checks. */
+    time?: string;
+    fuelType: string;
+    liters: number;
+    pricePerLiter: number;
+    total: number;
+    odometer: number;
+    fullTank: boolean;
+    station?: string;
+    receiptNumber?: string;
+    paymentMethod: string;
+    receiptPhotoUrl?: string;
+    receiptPhotoName?: string;
+    remark?: string;
+    status: FuelLogStatus;
+    rejectionReason?: string;
+    approvedBy?: mongoose.Types.ObjectId;
+    approvedAt?: Date;
+    submittedBy?: mongoose.Types.ObjectId;
+    submittedAt?: Date;
+    distanceSincePrevious?: number | null;
+    consumptionDistance?: number | null;
+    consumptionLiters?: number | null;
+    kmPerL?: number | null;
+    lPer100km?: number | null;
+    costPerKm?: number | null;
+    anomalies: IFuelAnomaly[];
+    isDeleted: boolean;
+    deletedAt?: Date;
+    deletedBy?: mongoose.Types.ObjectId;
+    createdBy: mongoose.Types.ObjectId;
+    createdAt: Date;
+    updatedAt: Date;
+}
+export interface IFuelPrice extends Document {
+    fuelType: string;
+    pricePerLiter: number;
+    effectiveFrom: Date;
+    createdBy: mongoose.Types.ObjectId;
+    updatedBy?: mongoose.Types.ObjectId;
+    createdAt: Date;
+    updatedAt: Date;
+}
+export interface IFleetSettings extends Document {
+    key: string;
+    consumptionDisplay: ConsumptionDisplay;
+    fuelTypes: string[];
+    paymentMethods: string[];
+    totalToleranceAmount: number;
+    totalTolerancePercent: number;
+    receiptRequiredAbove: number;
+    duplicateFillWindowHours: number;
+    baselineWorsePercent: number;
+    nearZeroDistanceKm: number;
+    workingHoursStart: string;
+    workingHoursEnd: string;
+    updatedBy?: mongoose.Types.ObjectId;
+    createdAt: Date;
+    updatedAt: Date;
+}
 export declare const Vehicle: mongoose.Model<IVehicle, {}, {}, {}, mongoose.Document<unknown, {}, IVehicle, {}, {}> & IVehicle & Required<{
     _id: mongoose.Types.ObjectId;
 }> & {
@@ -116,6 +220,21 @@ export declare const VehicleMaintenance: mongoose.Model<IVehicleMaintenance, {},
     __v: number;
 }, any>;
 export declare const VehicleDocument: mongoose.Model<IVehicleDocument, {}, {}, {}, mongoose.Document<unknown, {}, IVehicleDocument, {}, {}> & IVehicleDocument & Required<{
+    _id: mongoose.Types.ObjectId;
+}> & {
+    __v: number;
+}, any>;
+export declare const FuelLog: mongoose.Model<IFuelLog, {}, {}, {}, mongoose.Document<unknown, {}, IFuelLog, {}, {}> & IFuelLog & Required<{
+    _id: mongoose.Types.ObjectId;
+}> & {
+    __v: number;
+}, any>;
+export declare const FuelPrice: mongoose.Model<IFuelPrice, {}, {}, {}, mongoose.Document<unknown, {}, IFuelPrice, {}, {}> & IFuelPrice & Required<{
+    _id: mongoose.Types.ObjectId;
+}> & {
+    __v: number;
+}, any>;
+export declare const FleetSettings: mongoose.Model<IFleetSettings, {}, {}, {}, mongoose.Document<unknown, {}, IFleetSettings, {}, {}> & IFleetSettings & Required<{
     _id: mongoose.Types.ObjectId;
 }> & {
     __v: number;

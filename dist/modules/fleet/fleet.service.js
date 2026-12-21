@@ -29,6 +29,10 @@ function assertVehiclePayload(body) {
         throw ApiError_1.ApiError.badRequest('year must be between 1950 and 2100.');
     if (body.currentOdometer != null && (typeof body.currentOdometer !== 'number' || body.currentOdometer < 0))
         throw ApiError_1.ApiError.badRequest('currentOdometer cannot be negative.');
+    if (body.tankCapacity != null && (typeof body.tankCapacity !== 'number' || !Number.isFinite(body.tankCapacity) || body.tankCapacity < 0))
+        throw ApiError_1.ApiError.badRequest('tankCapacity must be zero or a positive number.');
+    if (body.baselineKmPerL != null && (typeof body.baselineKmPerL !== 'number' || !Number.isFinite(body.baselineKmPerL) || body.baselineKmPerL < 0))
+        throw ApiError_1.ApiError.badRequest('baselineKmPerL must be zero or a positive number.');
 }
 function assertDriverPayload(body) {
     if (!body?.employeeId || typeof body.employeeId !== 'string')
@@ -107,6 +111,9 @@ class FleetService {
             status: Object.values(fleet_models_1.VehicleStatus).includes(body.status) ? body.status : fleet_models_1.VehicleStatus.ACTIVE,
             assignedSiteId: body.assignedSiteId && mongoose_1.Types.ObjectId.isValid(body.assignedSiteId) ? body.assignedSiteId : null,
             currentOdometer: body.currentOdometer ?? 0,
+            tankCapacity: body.tankCapacity ?? undefined,
+            baselineKmPerL: body.baselineKmPerL ?? undefined,
+            statusChangedAt: new Date(),
             notes: body.notes?.trim(),
             createdBy: userId,
         });
@@ -120,21 +127,50 @@ class FleetService {
         const vehicle = await fleet_models_1.Vehicle.findById(id);
         if (!vehicle)
             throw ApiError_1.ApiError.notFound('Vehicle not found');
-        const editable = ['make', 'model', 'vehicleType', 'year', 'color', 'vin', 'notes', 'assignedSiteId', 'currentOdometer'];
+        const editable = ['plateNumber', 'make', 'modelName', 'model', 'vehicleType', 'year', 'color', 'vin', 'notes', 'assignedSiteId', 'currentOdometer', 'tankCapacity', 'baselineKmPerL'];
         const before = {}, after = {};
         for (const key of editable) {
             if (body[key] === undefined)
                 continue;
-            if (key === 'currentOdometer' || key === 'year') {
+            if (key === 'model' && body.modelName === undefined) {
+                // Legacy clients send `model`; the schema field is `modelName`.
+                if (!String(body.model).trim())
+                    throw ApiError_1.ApiError.badRequest('Model cannot be empty.');
+                before.modelName = vehicle.modelName;
+                vehicle.modelName = String(body.model).trim();
+                after.modelName = vehicle.modelName;
+                continue;
+            }
+            if (key === 'model')
+                continue;
+            if (key === 'plateNumber') {
+                const plate = String(body.plateNumber).trim().toUpperCase();
+                if (!plate)
+                    throw ApiError_1.ApiError.badRequest('Plate number cannot be empty.');
+                const duplicate = await fleet_models_1.Vehicle.findOne({ plateNumber: plate, _id: { $ne: vehicle._id } }).lean();
+                if (duplicate)
+                    throw ApiError_1.ApiError.conflict(`A vehicle with plate "${plate}" already exists.`);
+                before.plateNumber = vehicle.plateNumber;
+                vehicle.plateNumber = plate;
+                after.plateNumber = plate;
+                continue;
+            }
+            if (key === 'vehicleType' && !Object.values(fleet_models_1.VehicleType).includes(body.vehicleType))
+                throw ApiError_1.ApiError.badRequest(`vehicleType must be one of: ${Object.values(fleet_models_1.VehicleType).join(', ')}`);
+            if (key === 'currentOdometer' || key === 'year' || key === 'tankCapacity' || key === 'baselineKmPerL') {
                 const n = Number(body[key]);
                 if (!Number.isFinite(n) || n < 0 || (key === 'year' && (n < 1950 || n > 2100)))
                     throw ApiError_1.ApiError.badRequest(`${key} is invalid.`);
+                before[key] = vehicle[key];
+                vehicle[key] = n;
+                after[key] = n;
+                continue;
             }
             if (key === 'assignedSiteId' && body[key] !== null && !mongoose_1.Types.ObjectId.isValid(body[key]))
                 throw ApiError_1.ApiError.badRequest('assignedSiteId is not a valid site.');
             before[key] = vehicle[key]?.toString?.() ?? vehicle[key];
-            vehicle[key] = body[key];
-            after[key] = body[key];
+            vehicle[key] = key === 'modelName' ? String(body[key]).trim() : body[key];
+            after[key] = vehicle[key];
         }
         await vehicle.save();
         await AuditService_1.AuditService.log({ userId, action: 'FLEET_VEHICLE_UPDATE', entity: 'Vehicle', entityId: id, oldValues: before, newValues: after,
@@ -155,6 +191,7 @@ class FleetService {
                 return vehicle;
             const before = vehicle.status;
             vehicle.status = status;
+            vehicle.statusChangedAt = new Date();
             await vehicle.save();
             if (status === fleet_models_1.VehicleStatus.DISPOSED) {
                 const open = await fleet_models_1.VehicleAssignment.findOne({ vehicleId: vehicle._id, isCurrent: true, effectiveTo: null });

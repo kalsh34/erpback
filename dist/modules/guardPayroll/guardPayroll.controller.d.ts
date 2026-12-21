@@ -15,6 +15,8 @@ export declare class GuardPayrollController {
     static list(req: Request, res: Response, next: NextFunction): Promise<Response<any, Record<string, any>> | undefined>;
     static createRun(req: Request, res: Response, next: NextFunction): Promise<void>;
     static recalculateRun(req: Request, res: Response, next: NextFunction): Promise<void>;
+    /** Delete a wrongly calculated editable run (DRAFT/CALCULATED/RETURNED). */
+    static deleteRun(req: Request, res: Response, next: NextFunction): Promise<void>;
     static listRuns(req: Request, res: Response, next: NextFunction): Promise<void>;
     static getRun(req: Request, res: Response, next: NextFunction): Promise<void>;
     static getRecord(req: Request, res: Response, next: NextFunction): Promise<void>;

@@ -278,6 +278,10 @@ exports.PERMISSIONS = {
     FLEET_MANAGE: 'fleet.manage',
     FLEET_ASSIGN: 'fleet.assign',
     FLEET_REPORT: 'fleet.report',
+    FLEET_FUEL_MANAGE: 'fleet.fuel.manage',
+    FLEET_FUEL_APPROVE: 'fleet.fuel.approve',
+    FLEET_FUEL_OVERRIDE: 'fleet.fuel.override',
+    FLEET_SETTINGS_MANAGE: 'fleet.settings.manage',
     // Procurement & Purchasing module
     PURCHASE_READ: 'purchase.read',
     PURCHASE_CREATE: 'purchase.create',
@@ -419,6 +423,10 @@ exports.MODULE_ACCESS = [
             exports.PERMISSIONS.FLEET_MANAGE,
             exports.PERMISSIONS.FLEET_ASSIGN,
             exports.PERMISSIONS.FLEET_REPORT,
+            exports.PERMISSIONS.FLEET_FUEL_MANAGE,
+            exports.PERMISSIONS.FLEET_FUEL_APPROVE,
+            exports.PERMISSIONS.FLEET_FUEL_OVERRIDE,
+            exports.PERMISSIONS.FLEET_SETTINGS_MANAGE,
         ],
     },
     {
@@ -429,13 +437,14 @@ exports.MODULE_ACCESS = [
             exports.PERMISSIONS.SERVICE_MANAGE,
         ],
     },
-    // Opt-in module: admins can grant the assistant per user exactly like any
-    // other module. Without a grant, a user keeps their current access unchanged.
-    {
-        key: 'assistant',
-        label: 'AI Assistant',
-        permissions: [exports.PERMISSIONS.ASSISTANT_USE],
-    },
+    // AI Assistant module is switched off for now, so it is not offered in the
+    // Settings permission editor. PERMISSIONS.ASSISTANT_USE stays defined because
+    // modules/assistant/assistant.routes.ts still uses it.
+    // {
+    //   key: 'assistant',
+    //   label: 'AI Assistant',
+    //   permissions: [PERMISSIONS.ASSISTANT_USE],
+    // },
 ];
 exports.MODULE_ACCESS_KEYS = exports.MODULE_ACCESS.map((m) => m.key);
 // --- Role -> Permission Mapping ---

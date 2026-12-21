@@ -13,6 +13,9 @@
  *   Transport per hour     = Basic Hourly Rate × transportMultiplier (0.25)
  *   Transport paid         = normal hours worked × transport per hour
  *
+ *   OR the site pays FIXED transport: one ETB amount per month, paid once when
+ *   the guard has primary-site attendance (no hours → nothing).
+ *
  *   Normal Pay             = Mon–Sat hours × Basic Hourly Rate
  *   OT Pay                 = OT hours (formerly "Sunday hours") × OT Rate
  *
@@ -84,9 +87,14 @@ function computePrimarySite(input, config) {
         basicSalary = remaining;
         basicHourlyRate = (0, exports.round4)(basicSalary / cfg.basicHourlyDivisor);
     }
-    // Transport is driven by the normal hours actually worked at this rate.
+    // Transport is driven by the normal hours actually worked at this rate,
+    // unless the site pays one fixed monthly amount instead.
+    const transportMode = input.transportMode === 'FIXED' ? 'FIXED' : 'CALCULATED';
+    const transportFixedAmount = transportMode === 'FIXED' && Number(input.transportFixedAmount) > 0
+        ? (0, exports.round2)(Number(input.transportFixedAmount))
+        : null;
     const transportMultiplier = cfg.transportMultiplier ?? 0;
-    const transportPerHour = (0, exports.round4)(basicHourlyRate * transportMultiplier);
+    const transportPerHour = transportMode === 'FIXED' ? 0 : (0, exports.round4)(basicHourlyRate * transportMultiplier);
     const normalPay = (0, exports.round2)(hours.normalHours * basicHourlyRate);
     // Sunday and OT hours are both paid at the site's OT rate.
     const sundayPay = (0, exports.round2)(hours.sundayHours * otRate);
@@ -94,15 +102,24 @@ function computePrimarySite(input, config) {
     const primaryTaxable = (0, exports.round2)(normalPay + sundayPay + otPay);
     // Transport belongs to the primary site and follows attendance: zero hours → zero earnings.
     const hasHours = hours.normalHours + hours.sundayHours + hours.otHours > 0;
-    const transportPaid = hasHours ? (0, exports.round2)(hours.normalHours * transportPerHour) : 0;
-    // Reference figure only (a full divisor of normal hours): snapshots and screens.
-    const transportFull = (0, exports.round2)(transportPerHour * cfg.basicHourlyDivisor);
+    const transportPaid = !hasHours
+        ? 0
+        : transportMode === 'FIXED'
+            ? (transportFixedAmount ?? 0)
+            : (0, exports.round2)(hours.normalHours * transportPerHour);
+    // Reference figure only (a full divisor of normal hours, or the fixed amount):
+    // snapshots and screens.
+    const transportFull = transportMode === 'FIXED'
+        ? (transportFixedAmount ?? 0)
+        : (0, exports.round2)(transportPerHour * cfg.basicHourlyDivisor);
     return {
         ...hours,
         compensationAmount,
         rateMode: manualRates ? 'MANUAL' : 'FORMULA',
         rates: manualRates,
         transportMultiplier,
+        transportMode,
+        transportFixedAmount,
         standardMonthlyHours: cfg.standardMonthlyHours,
         sundayStructuralHours: cfg.sundayStructuralHours,
         basicHourlyDivisor: cfg.basicHourlyDivisor,
@@ -150,9 +167,11 @@ function computeGuardPayroll(input) {
     const additionalSites = (input.additionalSites || []).map((site) => computeAdditionalSite(site, input.config));
     const additionalTotal = (0, exports.round2)(additionalSites.reduce((sum, s) => sum + s.siteEarnings, 0));
     const grossEarnings = (0, exports.round2)(primary.siteEarnings + additionalTotal);
-    // Pension uses actual primary-site normal + Sunday pay, each at its own rate.
-    // Additional sites and transport remain excluded.
-    const pensionablePay = (0, exports.round2)(primary.normalPay + primary.sundayPay + primary.otPay);
+    // Pension uses the basic salary of the normal hours actually worked
+    // (basic hourly rate × normal hours). Sunday and OT pay are extra hours at the
+    // site OT rate and are not pensionable. Transport and additional sites are
+    // excluded too.
+    const pensionablePay = (0, exports.round2)(primary.normalPay);
     const pensionBase = input.pensionEnrolled && input.pension && pensionablePay > 0
         ? (0, exports.round2)(Math.min(Math.max(pensionablePay, input.pension.minPensionableSalary ?? 0), input.pension.maxPensionableSalary ?? Infinity))
         : 0;

@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DAY_MS = exports.SiteCompensationService = exports.tierLabel = exports.normalizeRateMode = exports.normalizeCompensationRole = exports.normalizePost = exports.POSTS = exports.compensationKey = void 0;
+exports.DAY_MS = exports.SiteCompensationService = exports.tierLabel = exports.normalizeTransportMode = exports.normalizeRateMode = exports.normalizeCompensationRole = exports.normalizePost = exports.POSTS = exports.compensationKey = void 0;
+exports.storedTierRoles = storedTierRoles;
 exports.tierCandidates = tierCandidates;
 const payrollTransaction_1 = require("./payrollTransaction");
 const GuardSiteCompensation_1 = require("../../models/GuardSiteCompensation");
@@ -47,6 +48,14 @@ exports.normalizeCompensationRole = normalizeCompensationRole;
  * a guard with no gender set (or a site with only one guard rate) falls back to
  * the other guard tier, and the caller records a warning.
  */
+/**
+ * Stored roles that make up one tier. The male guard tier also owns the legacy
+ * 'GUARD' rows, so finding/closing it must look at both names — otherwise a site
+ * ends up with two current male rows (one 'GUARD', one 'GUARD_MALE').
+ */
+function storedTierRoles(role) {
+    return role === 'GUARD_MALE' ? [role, GuardSiteCompensation_1.LEGACY_GUARD_ROLE] : [role];
+}
 function tierCandidates(post, gender) {
     if (post !== 'GUARD')
         return [post];
@@ -63,6 +72,30 @@ const normalizeRateMode = (mode) => {
     throw ApiError_1.ApiError.badRequest(`Unknown rate mode "${mode}" — expected ${GuardSiteCompensation_1.RATE_MODES.join(' or ')}`);
 };
 exports.normalizeRateMode = normalizeRateMode;
+/** Rows written before the transport choice existed pay calculated transport. */
+const normalizeTransportMode = (mode) => {
+    if (mode === undefined || mode === null || mode === '')
+        return GuardSiteCompensation_1.DEFAULT_TRANSPORT_MODE;
+    if (mode === 'CALCULATED' || mode === 'FIXED')
+        return mode;
+    throw ApiError_1.ApiError.badRequest(`Unknown transport mode "${mode}" — expected CALCULATED or FIXED`);
+};
+exports.normalizeTransportMode = normalizeTransportMode;
+/**
+ * One consistent pair of transport fields:
+ *   CALCULATED → no fixed amount is kept.
+ *   FIXED      → an amount greater than 0 is required.
+ */
+function resolveTransport(mode, amount, fallbackMode, fallbackAmount) {
+    const transportMode = (0, exports.normalizeTransportMode)(mode ?? fallbackMode);
+    if (transportMode === 'CALCULATED')
+        return { transportMode, transportFixedAmount: null };
+    const raw = amount !== undefined && amount !== null && amount !== '' ? Number(amount) : fallbackAmount;
+    if (raw === null || raw === undefined || !Number.isFinite(raw) || raw <= 0) {
+        throw ApiError_1.ApiError.badRequest('Fixed transport needs an amount greater than 0');
+    }
+    return { transportMode, transportFixedAmount: round2(raw) };
+}
 /**
  * Prices entered directly. All three are required: a half-entered rate card
  * would silently fall back to formula maths the payroll officer did not choose.
@@ -241,6 +274,8 @@ class SiteCompensationService {
                         compensationAmount: template.compensationAmount,
                         rateMode: (0, exports.normalizeRateMode)(template.rateMode),
                         rates: template.rates ?? null,
+                        transportMode: (0, exports.normalizeTransportMode)(template.transportMode),
+                        transportFixedAmount: template.transportFixedAmount ?? null,
                         formula: template.formula ?? undefined,
                         effectiveFrom: template.effectiveFrom,
                         effectiveTo: null,
@@ -261,10 +296,26 @@ class SiteCompensationService {
      * is never overwritten, and the other tier is untouched.
      */
     static async create(input) {
-        return (0, payrollTransaction_1.payrollTransaction)(async () => {
-            await Site_1.Site.updateOne({ _id: input.siteId }, { $inc: { __v: 1 } });
-            return this.createTransactional(input);
-        });
+        // Two saves of one tier can overlap (double click, two tabs, a retry). The
+        // loser hits the one-current-row index, and a duplicate key ABORTS the
+        // transaction it happens in: the retry must run in a NEW transaction, or it
+        // fails with "Transaction with { txnNumber: N } has been aborted".
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+                return await (0, payrollTransaction_1.payrollTransaction)(async () => {
+                    await Site_1.Site.updateOne({ _id: input.siteId }, { $inc: { __v: 1 } });
+                    return this.createTransactional(input);
+                });
+            }
+            catch (error) {
+                if (error?.code !== 11000)
+                    throw error;
+                if (attempt === 2) {
+                    throw ApiError_1.ApiError.conflict(`${(0, exports.tierLabel)((0, exports.normalizeCompensationRole)(input.role))} was saved by another request at the same moment. Refresh the page and review the rate before you save again.`);
+                }
+            }
+        }
+        throw ApiError_1.ApiError.conflict('The rate could not be saved. Refresh the page and try again.');
     }
     static async createTransactional(input) {
         if (!input.siteId)
@@ -277,10 +328,17 @@ class SiteCompensationService {
         const role = (0, exports.normalizeCompensationRole)(input.role);
         const rateMode = (0, exports.normalizeRateMode)(input.rateMode);
         const rates = rateMode === 'MANUAL' ? normalizeDirectRates(input.rates) : null;
+        const transport = resolveTransport(input.transportMode, input.transportFixedAmount, GuardSiteCompensation_1.DEFAULT_TRANSPORT_MODE, null);
         const site = await Site_1.Site.findById(input.siteId);
         if (!site)
             throw ApiError_1.ApiError.notFound('Site not found');
-        const current = await GuardSiteCompensation_1.GuardSiteCompensation.findOne({ siteId: input.siteId, role, isCurrent: true });
+        // The male tier also owns the legacy 'GUARD' rows written before the tiers existed.
+        const tierRoles = storedTierRoles(role);
+        const current = await GuardSiteCompensation_1.GuardSiteCompensation.findOne({
+            siteId: input.siteId,
+            role: { $in: tierRoles },
+            isCurrent: true,
+        }).sort({ effectiveFrom: -1 });
         // The monthly figure: the entered amount (FORMULA), or the monthly value of
         // the entered prices (MANUAL) so every snapshot still carries one number.
         const amount = rates
@@ -291,8 +349,8 @@ class SiteCompensationService {
         // retire them so the unique index and lookups stay unambiguous. History rows
         // are never deleted; the row we go on to amend/create remains the rate in force.
         const strayQuery = current
-            ? { siteId: input.siteId, role, isCurrent: true, _id: { $ne: current._id } }
-            : { siteId: input.siteId, role, isCurrent: true };
+            ? { siteId: input.siteId, role: { $in: tierRoles }, isCurrent: true, _id: { $ne: current._id } }
+            : { siteId: input.siteId, role: { $in: tierRoles }, isCurrent: true };
         const strays = await GuardSiteCompensation_1.GuardSiteCompensation.updateMany(strayQuery, { $set: { isCurrent: false } });
         if (strays.modifiedCount > 0) {
             console.warn(`[siteCompensation] Retired ${strays.modifiedCount} duplicate current ${(0, exports.tierLabel)(role)} row(s) for site ${input.siteId} before recording a new rate`);
@@ -302,9 +360,13 @@ class SiteCompensationService {
         // and keep an audit trail, instead of erroring on every repeated edit.
         if (current && ymd(current.effectiveFrom) === ymd(effectiveFrom)) {
             const currentMode = (0, exports.normalizeRateMode)(current.rateMode);
+            const currentTransportMode = (0, exports.normalizeTransportMode)(current.transportMode);
+            const currentTransportAmount = currentTransportMode === 'FIXED' ? (current.transportFixedAmount ?? null) : null;
             const unchanged = current.compensationAmount === amount &&
                 currentMode === rateMode &&
                 ratesKey(current.rates) === ratesKey(rates) &&
+                currentTransportMode === transport.transportMode &&
+                currentTransportAmount === transport.transportFixedAmount &&
                 !hasFormulaDelta(current.formula, input.formula);
             if (unchanged)
                 return current; // No effective change — idempotent retry.
@@ -317,6 +379,10 @@ class SiteCompensationService {
                 newRates: rates || null,
                 previousRateMode: currentMode,
                 newRateMode: rateMode,
+                previousTransportMode: currentTransportMode,
+                newTransportMode: transport.transportMode,
+                previousTransportFixedAmount: currentTransportAmount,
+                newTransportFixedAmount: transport.transportFixedAmount,
                 reason: input.reason || input.notes,
                 changedBy: input.userId,
                 changedAt: new Date(),
@@ -324,6 +390,8 @@ class SiteCompensationService {
             current.compensationAmount = amount;
             current.rateMode = rateMode;
             current.rates = rates;
+            current.transportMode = transport.transportMode;
+            current.transportFixedAmount = transport.transportFixedAmount;
             if (input.formula !== undefined)
                 current.formula = Object.keys(normalizeFormula(input.formula)).length ? normalizeFormula(input.formula) : null;
             if (input.notes !== undefined)
@@ -350,6 +418,8 @@ class SiteCompensationService {
             compensationAmount: amount,
             rateMode,
             rates: rates,
+            transportMode: transport.transportMode,
+            transportFixedAmount: transport.transportFixedAmount,
             effectiveFrom,
             effectiveTo: null,
             isCurrent: true,
@@ -386,6 +456,10 @@ class SiteCompensationService {
                 ? normalizeDirectRates(input.rates)
                 : normalizeDirectRates(row.rates)
             : null;
+        // ── Transport choice ──
+        const currentTransportMode = (0, exports.normalizeTransportMode)(row.transportMode);
+        const currentTransportAmount = currentTransportMode === 'FIXED' ? (row.transportFixedAmount ?? null) : null;
+        const transport = resolveTransport(input.transportMode !== undefined ? input.transportMode : currentTransportMode, input.transportFixedAmount !== undefined ? input.transportFixedAmount : currentTransportAmount, currentTransportMode, currentTransportAmount);
         // ── Only the supplied fields change; validate what is there ──
         let amount = row.compensationAmount;
         let newFrom = row.effectiveFrom;
@@ -414,8 +488,10 @@ class SiteCompensationService {
         }
         const rateModeChanged = rateMode !== currentMode;
         const ratesChanged = rateMode === 'MANUAL' && ratesKey(rates) !== ratesKey(row.rates);
+        const transportChanged = transport.transportMode !== currentTransportMode ||
+            transport.transportFixedAmount !== currentTransportAmount;
         // ── Neighbours in this tier: a corrected date must stay between them ──
-        const tier = await GuardSiteCompensation_1.GuardSiteCompensation.find({ siteId: row.siteId, role }).sort({ effectiveFrom: 1, createdAt: 1 });
+        const tier = await GuardSiteCompensation_1.GuardSiteCompensation.find({ siteId: row.siteId, role: { $in: storedTierRoles(role) } }).sort({ effectiveFrom: 1, createdAt: 1 });
         const position = tier.findIndex((r) => String(r._id) === String(row._id));
         const previous = position > 0 ? tier[position - 1] : null;
         const next = position >= 0 ? tier[position + 1] ?? null : null;
@@ -448,7 +524,8 @@ class SiteCompensationService {
             notes === row.notes &&
             !formulaChanged &&
             !rateModeChanged &&
-            !ratesChanged)
+            !ratesChanged &&
+            !transportChanged)
             return row;
         row.changeHistory.push({
             previousAmount: row.compensationAmount,
@@ -459,6 +536,10 @@ class SiteCompensationService {
             newRates: rates || null,
             previousRateMode: currentMode,
             newRateMode: rateMode,
+            previousTransportMode: currentTransportMode,
+            newTransportMode: transport.transportMode,
+            previousTransportFixedAmount: currentTransportAmount,
+            newTransportFixedAmount: transport.transportFixedAmount,
             previousEffectiveFrom: row.effectiveFrom,
             newEffectiveFrom: newFrom,
             reason: input.reason || input.notes,
@@ -468,6 +549,8 @@ class SiteCompensationService {
         row.compensationAmount = amount;
         row.rateMode = rateMode;
         row.rates = rates;
+        row.transportMode = transport.transportMode;
+        row.transportFixedAmount = transport.transportFixedAmount;
         row.effectiveFrom = newFrom;
         row.effectiveTo = newTo;
         if (input.formula !== undefined)
@@ -576,7 +659,7 @@ class SiteCompensationService {
         const normalizedRole = (0, exports.normalizeCompensationRole)(role);
         const rows = await GuardSiteCompensation_1.GuardSiteCompensation.find({
             siteId,
-            role: normalizedRole,
+            role: { $in: storedTierRoles(normalizedRole) },
             effectiveFrom: { $lte: periodEnd },
             $or: [{ effectiveTo: null }, { effectiveTo: { $gte: periodStart } }],
         }).sort({ effectiveFrom: -1 });
@@ -607,7 +690,14 @@ class SiteCompensationService {
         for (const row of rows) {
             const role = this.rowRole(row);
             const key = (0, exports.compensationKey)(row.siteId.toString(), role);
-            if (result.has(key)) {
+            const existing = result.get(key);
+            if (existing) {
+                // One tier can be stored under two names when old 'GUARD' rows were never
+                // replaced. Rows arrive newest first, so keep the newer one and ignore the
+                // legacy alias instead of stopping the whole payroll.
+                const isLegacy = (value) => String(value) === GuardSiteCompensation_1.LEGACY_GUARD_ROLE;
+                if (isLegacy(row.role) || isLegacy(existing.role))
+                    continue;
                 throw ApiError_1.ApiError.badRequest(`Site ${row.siteId} has multiple ${(0, exports.tierLabel)(role)} rows in this payroll month. Resolve overlapping history or use segmented payroll for a mid-month rate change; no rate was selected arbitrarily.`);
             }
             result.set(key, row);

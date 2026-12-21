@@ -42,6 +42,7 @@ router.post('/runs', (0, rbac_1.authorize)(CALCULATE), guardPayroll_controller_1
 router.get('/runs', (0, rbac_1.authorize)(READ), guardPayroll_controller_1.GuardPayrollController.listRuns);
 router.get('/runs/:id', (0, rbac_1.authorize)(READ), guardPayroll_controller_1.GuardPayrollController.getRun);
 router.post('/runs/:id/recalculate', (0, rbac_1.authorize)(CALCULATE), guardPayroll_controller_1.GuardPayrollController.recalculateRun);
+router.delete('/runs/:id', (0, rbac_1.authorize)(CALCULATE), guardPayroll_controller_1.GuardPayrollController.deleteRun);
 router.post('/runs/:id/submit', (0, rbac_1.authorize)(CALCULATE), guardPayroll_controller_1.GuardPayrollController.submitRun);
 router.post('/runs/:id/check', (0, rbac_1.authorize)(CHECK), guardPayroll_controller_1.GuardPayrollController.checkRun);
 router.post('/runs/:id/approve', (0, rbac_1.authorize)(APPROVE), guardPayroll_controller_1.GuardPayrollController.approveRun);
