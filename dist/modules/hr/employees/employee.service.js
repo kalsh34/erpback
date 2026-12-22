@@ -11,6 +11,7 @@ const Contract_1 = require("../../../models/Contract");
 const SalaryHistory_1 = require("../../../models/SalaryHistory");
 const Guarantor_1 = require("../../../models/Guarantor");
 const FileAttachment_1 = require("../../../core/files/FileAttachment");
+const duplicate_service_1 = require("./duplicate.service");
 class EmployeeService {
     static async getAll(query) {
         const { page = 1, limit = 20, category, status, search } = query;
@@ -82,21 +83,35 @@ class EmployeeService {
         ]);
         return { employee, contract, contractHistory, guarantors, documents: employee.documents || [], files };
     }
+    static async assertNoDuplicate(data, excludeId, forceDuplicate) {
+        if (forceDuplicate)
+            return;
+        const check = await duplicate_service_1.DuplicateService.checkEmployee({ ...data, excludeId });
+        if (check.duplicates.length > 0) {
+            const first = check.duplicates[0];
+            const reasons = first.reasons.join(', ');
+            throw ApiError_1.ApiError.conflict(`Possible duplicate of ${first.employee.fullName} (${first.employee.employeeCode}) on ${reasons}. Confirm this is a different person to save anyway.`);
+        }
+    }
     static async create(data, auditCtx) {
         if (!data || typeof data !== 'object')
             throw ApiError_1.ApiError.badRequest('A request body is required');
         if (!data.employeeCode || !String(data.employeeCode).trim())
             throw ApiError_1.ApiError.badRequest('employeeCode is required');
-        const existing = await Employee_1.Employee.findOne({ employeeCode: data.employeeCode });
+        const payload = { ...data };
+        const forceDuplicate = payload.forceDuplicate === true;
+        delete payload.forceDuplicate;
+        const existing = await Employee_1.Employee.findOne({ employeeCode: payload.employeeCode });
         if (existing)
             throw ApiError_1.ApiError.conflict('Employee code already exists');
+        await this.assertNoDuplicate(payload, undefined, forceDuplicate);
         // A freshly added employee has neither a contract nor a guarantor yet, so it
         // must not start life as ACTIVE. It is promoted automatically once both are
         // in place (see activateEmployeeIfEligible).
-        const status = data.status && data.status !== types_1.EmployeeStatus.ACTIVE
-            ? data.status
+        const status = payload.status && payload.status !== types_1.EmployeeStatus.ACTIVE
+            ? payload.status
             : types_1.EmployeeStatus.INACTIVE;
-        const employee = await Employee_1.Employee.create({ ...data, status });
+        const employee = await Employee_1.Employee.create({ ...payload, status });
         if (auditCtx) {
             AuditService_1.AuditService.log({
                 userId: auditCtx.userId,
@@ -117,10 +132,13 @@ class EmployeeService {
             throw ApiError_1.ApiError.notFound('Employee not found');
         const oldValues = old.toObject();
         const payload = { ...data };
+        const forceDuplicate = payload.forceDuplicate === true;
+        delete payload.forceDuplicate;
         if (payload.status !== undefined && payload.status !== old.status) {
             throw ApiError_1.ApiError.badRequest('Employee status cannot be changed here. Use the status change action (contract + verified guarantor are required for ACTIVE).');
         }
         delete payload.status;
+        await this.assertNoDuplicate(payload, id, forceDuplicate);
         const employee = await Employee_1.Employee.findByIdAndUpdate(id, payload, { new: true, runValidators: true });
         if (!employee)
             throw ApiError_1.ApiError.notFound('Employee not found');

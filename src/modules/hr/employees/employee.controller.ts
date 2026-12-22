@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { EmployeeService } from './employee.service';
+import { DuplicateService } from './duplicate.service';
 import { AuthUser } from '../../../middleware/auth';
 import { Employee } from '../../../models/Employee';
 import { Contract } from '../../../models/Contract';
@@ -20,6 +21,31 @@ export class EmployeeController {
         search: search as string,
       });
       res.json({ success: true, ...result });
+    } catch (error) { next(error); }
+  }
+
+  static async duplicateScan(req: QueryRequest, res: Response, next: NextFunction) {
+    try {
+      const data = await DuplicateService.scan({
+        reason: typeof req.query.reason === 'string' ? req.query.reason : undefined,
+        category: typeof req.query.category === 'string' ? req.query.category : undefined,
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+      });
+      res.json({ success: true, data });
+    } catch (error) { next(error); }
+  }
+
+  static async duplicateCheck(req: Request, res: Response, next: NextFunction) {
+    try {
+      const data = await DuplicateService.checkEmployee(req.body || {});
+      res.json({ success: true, data });
+    } catch (error) { next(error); }
+  }
+
+  static async guarantorDuplicateCheck(req: Request, res: Response, next: NextFunction) {
+    try {
+      const data = await DuplicateService.checkGuarantor(req.body || {});
+      res.json({ success: true, data });
     } catch (error) { next(error); }
   }
 

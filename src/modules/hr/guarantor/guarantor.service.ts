@@ -4,6 +4,7 @@ import { activateEmployeeIfEligible } from '../employees/activation';
 import { ApiError } from '../../../common/ApiError';
 import { AuditService } from '../../../core/audit/AuditService';
 import { eventBus } from '../../../core/events/EventBus';
+import { DuplicateService } from '../employees/duplicate.service';
 
 interface AuditCtx {
   userId: string;
@@ -22,11 +23,30 @@ export class GuarantorService {
     return guarantor;
   }
 
+  private static async assertNoDuplicate(data: any, excludeGuarantorId?: string, forceDuplicate?: boolean) {
+    if (forceDuplicate) return;
+    const check = await DuplicateService.checkGuarantor({
+      fullName: data.fullName,
+      phone: data.phone,
+      excludeGuarantorId,
+    });
+    if (check.duplicates.length > 0) {
+      const first = check.duplicates[0];
+      throw ApiError.conflict(
+        `Possible duplicate guarantor of ${first.employee.fullName} (${first.employee.employeeCode}) on ${first.reasons.join(', ')}. Confirm this is a different guarantor to save anyway.`
+      );
+    }
+  }
+
   static async create(data: Partial<IGuarantor>, auditCtx?: AuditCtx): Promise<IGuarantor> {
     const employee = await Employee.findById(data.employeeId);
     if (!employee) throw ApiError.notFound('Employee not found');
+    const payload: any = { ...data };
+    const forceDuplicate = payload.forceDuplicate === true;
+    delete payload.forceDuplicate;
+    await this.assertNoDuplicate(payload, undefined, forceDuplicate);
 
-    const guarantor = await Guarantor.create(data);
+    const guarantor = await Guarantor.create(payload);
 
     if (auditCtx) {
       AuditService.log({
@@ -45,7 +65,17 @@ export class GuarantorService {
   }
 
   static async update(id: string, data: Partial<IGuarantor>, auditCtx?: AuditCtx): Promise<IGuarantor> {
-    const guarantor = await Guarantor.findByIdAndUpdate(id, data, { new: true, runValidators: true });
+    const current = await Guarantor.findById(id);
+    if (!current) throw ApiError.notFound('Guarantor not found');
+    const payload: any = { ...data };
+    const forceDuplicate = payload.forceDuplicate === true;
+    delete payload.forceDuplicate;
+    await this.assertNoDuplicate(
+      { fullName: payload.fullName ?? current.fullName, phone: payload.phone ?? current.phone },
+      id,
+      forceDuplicate
+    );
+    const guarantor = await Guarantor.findByIdAndUpdate(id, payload, { new: true, runValidators: true });
     if (!guarantor) throw ApiError.notFound('Guarantor not found');
 
     if (auditCtx) {

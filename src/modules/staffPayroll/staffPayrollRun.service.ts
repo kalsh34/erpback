@@ -7,7 +7,6 @@ import { StaffOvertimeEntry, StaffBonus } from '../../models/StaffPayrollEntries
 import { computeStaffPayroll, round2 } from './staffPayrollEngine';
 import { StatutoryService } from '../payrollCommon/statutory.service';
 import { DeductionsService } from '../payrollCommon/deductions.service';
-import { AttendanceSummaryService } from '../payrollCommon/attendanceSummary.service';
 import { ApiError } from '../../common/ApiError';
 import { AuditService } from '../../core/audit/AuditService';
 import { EmployeeCategory, EmployeeStatus, PayrollRecordStatus, DeductionStatus } from '../../types';
@@ -281,13 +280,7 @@ export class StaffPayrollRunService {
     if (!run) throw ApiError.notFound('Staff payroll run not found');
     const records = await StaffPayrollRecord.find({ runId: run._id }).sort({ 'snapshot.employeeCode': 1 });
 
-    const attendance = await AttendanceSummaryService.forRun(
-      'STAFF',
-      run.periodKey,
-      records.map((r) => r.employeeId.toString())
-    );
-
-    return { run, records, attendance };
+    return { run, records };
   }
 
   static async getRecord(recordId: string) {

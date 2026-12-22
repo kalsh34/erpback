@@ -7,6 +7,7 @@ const activation_1 = require("../employees/activation");
 const ApiError_1 = require("../../../common/ApiError");
 const AuditService_1 = require("../../../core/audit/AuditService");
 const EventBus_1 = require("../../../core/events/EventBus");
+const duplicate_service_1 = require("../employees/duplicate.service");
 class GuarantorService {
     static async getByEmployeeId(employeeId) {
         return Guarantor_1.Guarantor.find({ employeeId }).sort({ createdAt: -1 });
@@ -17,11 +18,28 @@ class GuarantorService {
             throw ApiError_1.ApiError.notFound('Guarantor not found');
         return guarantor;
     }
+    static async assertNoDuplicate(data, excludeGuarantorId, forceDuplicate) {
+        if (forceDuplicate)
+            return;
+        const check = await duplicate_service_1.DuplicateService.checkGuarantor({
+            fullName: data.fullName,
+            phone: data.phone,
+            excludeGuarantorId,
+        });
+        if (check.duplicates.length > 0) {
+            const first = check.duplicates[0];
+            throw ApiError_1.ApiError.conflict(`Possible duplicate guarantor of ${first.employee.fullName} (${first.employee.employeeCode}) on ${first.reasons.join(', ')}. Confirm this is a different guarantor to save anyway.`);
+        }
+    }
     static async create(data, auditCtx) {
         const employee = await Employee_1.Employee.findById(data.employeeId);
         if (!employee)
             throw ApiError_1.ApiError.notFound('Employee not found');
-        const guarantor = await Guarantor_1.Guarantor.create(data);
+        const payload = { ...data };
+        const forceDuplicate = payload.forceDuplicate === true;
+        delete payload.forceDuplicate;
+        await this.assertNoDuplicate(payload, undefined, forceDuplicate);
+        const guarantor = await Guarantor_1.Guarantor.create(payload);
         if (auditCtx) {
             AuditService_1.AuditService.log({
                 userId: auditCtx.userId,
@@ -37,7 +55,14 @@ class GuarantorService {
         return guarantor;
     }
     static async update(id, data, auditCtx) {
-        const guarantor = await Guarantor_1.Guarantor.findByIdAndUpdate(id, data, { new: true, runValidators: true });
+        const current = await Guarantor_1.Guarantor.findById(id);
+        if (!current)
+            throw ApiError_1.ApiError.notFound('Guarantor not found');
+        const payload = { ...data };
+        const forceDuplicate = payload.forceDuplicate === true;
+        delete payload.forceDuplicate;
+        await this.assertNoDuplicate({ fullName: payload.fullName ?? current.fullName, phone: payload.phone ?? current.phone }, id, forceDuplicate);
+        const guarantor = await Guarantor_1.Guarantor.findByIdAndUpdate(id, payload, { new: true, runValidators: true });
         if (!guarantor)
             throw ApiError_1.ApiError.notFound('Guarantor not found');
         if (auditCtx) {

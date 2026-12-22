@@ -19,6 +19,7 @@ const types_1 = require("../../../types");
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const AuditService_1 = require("../../../core/audit/AuditService");
 const EventBus_1 = require("../../../core/events/EventBus");
+const duplicate_service_1 = require("../employees/duplicate.service");
 /** Posts a guard can hold at a site; each one has its own pay tier in site compensation. */
 exports.ASSIGNABLE_POSTS = ['GUARD', 'SITE_LEADER', 'SHIFT_LEADER', 'SUPERVISOR'];
 let _supportsTransactions = null;
@@ -48,6 +49,11 @@ class GuardService {
             const existingEmployee = await Employee_1.Employee.findOne({ email: data.email }, undefined, session ? { session } : undefined);
             if (existingEmployee)
                 throw ApiError_1.ApiError.conflict('Email already used by an employee');
+            const dupCheck = await duplicate_service_1.DuplicateService.checkEmployee({ firstName: data.firstName, lastName: data.lastName, phone: data.phone, email: data.email });
+            if (dupCheck.duplicates.length > 0) {
+                const first = dupCheck.duplicates[0];
+                throw ApiError_1.ApiError.conflict(`Possible duplicate of ${first.employee.fullName} (${first.employee.employeeCode}) on ${first.reasons.join(', ')}. Confirm this is a different person to save anyway.`);
+            }
             const prefix = 'VSP';
             const org = await Organization_1.Organization.findOneAndUpdate({ employeeCodePrefix: prefix }, { $inc: { nextEmployeeCode: 1 } }, { new: true, upsert: true, setDefaultsOnInsert: true });
             const nextCode = `${prefix}-${org.nextEmployeeCode}`;

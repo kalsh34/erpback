@@ -445,14 +445,11 @@ export const MODULE_ACCESS: { key: string; label: string; permissions: Permissio
       PERMISSIONS.SERVICE_MANAGE,
     ],
   },
-  // AI Assistant module is switched off for now, so it is not offered in the
-  // Settings permission editor. PERMISSIONS.ASSISTANT_USE stays defined because
-  // modules/assistant/assistant.routes.ts still uses it.
-  // {
-  //   key: 'assistant',
-  //   label: 'AI Assistant',
-  //   permissions: [PERMISSIONS.ASSISTANT_USE],
-  // },
+  {
+    key: 'assistant',
+    label: 'AI Assistant',
+    permissions: [PERMISSIONS.ASSISTANT_USE],
+  },
 ];
 
 export const MODULE_ACCESS_KEYS = MODULE_ACCESS.map((m) => m.key);
@@ -587,6 +584,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     PERMISSIONS.SOS_READ,
   ],
   [UserRole.HR_ADMIN]: [
+    PERMISSIONS.ASSISTANT_USE,
     PERMISSIONS.USER_READ,
     PERMISSIONS.EMPLOYEE_CREATE,
     PERMISSIONS.EMPLOYEE_READ,
@@ -634,6 +632,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     PERMISSIONS.SOS_MANAGE,
   ],
   [UserRole.FINANCE_OFFICER]: [
+    PERMISSIONS.ASSISTANT_USE,
     PERMISSIONS.USER_READ,
     PERMISSIONS.EMPLOYEE_READ,
     PERMISSIONS.SITE_READ,
@@ -673,6 +672,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     PERMISSIONS.BILL_MANAGE,
   ],
   [UserRole.OPERATIONS]: [
+    PERMISSIONS.ASSISTANT_USE,
     PERMISSIONS.EMPLOYEE_READ,
     PERMISSIONS.CONTRACT_READ,
     PERMISSIONS.GUARANTOR_READ,
@@ -710,6 +710,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     PERMISSIONS.SOS_RAISE,
   ],
   [UserRole.HEAD]: [
+    PERMISSIONS.ASSISTANT_USE,
     PERMISSIONS.USER_READ,
     PERMISSIONS.EMPLOYEE_READ,
     PERMISSIONS.SITE_READ,
@@ -740,6 +741,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     PERMISSIONS.PROFORMA_DISCOUNT,
   ],
   [UserRole.CEO]: [
+    PERMISSIONS.ASSISTANT_USE,
     PERMISSIONS.USER_READ,
     PERMISSIONS.EMPLOYEE_READ,
     PERMISSIONS.SITE_READ,

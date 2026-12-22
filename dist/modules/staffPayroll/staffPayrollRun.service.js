@@ -13,7 +13,6 @@ const StaffPayrollEntries_1 = require("../../models/StaffPayrollEntries");
 const staffPayrollEngine_1 = require("./staffPayrollEngine");
 const statutory_service_1 = require("../payrollCommon/statutory.service");
 const deductions_service_1 = require("../payrollCommon/deductions.service");
-const attendanceSummary_service_1 = require("../payrollCommon/attendanceSummary.service");
 const ApiError_1 = require("../../common/ApiError");
 const AuditService_1 = require("../../core/audit/AuditService");
 const types_1 = require("../../types");
@@ -256,8 +255,7 @@ class StaffPayrollRunService {
         if (!run)
             throw ApiError_1.ApiError.notFound('Staff payroll run not found');
         const records = await StaffPayrollRecord_1.StaffPayrollRecord.find({ runId: run._id }).sort({ 'snapshot.employeeCode': 1 });
-        const attendance = await attendanceSummary_service_1.AttendanceSummaryService.forRun('STAFF', run.periodKey, records.map((r) => r.employeeId.toString()));
-        return { run, records, attendance };
+        return { run, records };
     }
     static async getRecord(recordId) {
         if (!recordId || !mongoose_1.default.Types.ObjectId.isValid(recordId)) {

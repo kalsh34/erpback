@@ -19,7 +19,6 @@ export declare class StaffPayrollRunService {
         }> & {
             __v: number;
         })[];
-        attendance: import("../payrollCommon/attendanceSummary.service").RunAttendanceSummary;
     }>;
     static recalculate(runId: string, userId: string, auditCtx?: AuditCtx): Promise<{
         run: mongoose.Document<unknown, {}, IStaffPayrollRun, {}, {}> & IStaffPayrollRun & Required<{
@@ -32,7 +31,6 @@ export declare class StaffPayrollRunService {
         }> & {
             __v: number;
         })[];
-        attendance: import("../payrollCommon/attendanceSummary.service").RunAttendanceSummary;
     }>;
     static listRuns(filters?: {
         periodKey?: string;
@@ -53,7 +51,6 @@ export declare class StaffPayrollRunService {
         }> & {
             __v: number;
         })[];
-        attendance: import("../payrollCommon/attendanceSummary.service").RunAttendanceSummary;
     }>;
     static getRecord(recordId: string): Promise<mongoose.Document<unknown, {}, import("../../models/StaffPayrollRecord").IStaffPayrollRecord, {}, {}> & import("../../models/StaffPayrollRecord").IStaffPayrollRecord & Required<{
         _id: mongoose.Types.ObjectId;
@@ -73,7 +70,6 @@ export declare class StaffPayrollRunService {
         }> & {
             __v: number;
         })[];
-        attendance: import("../payrollCommon/attendanceSummary.service").RunAttendanceSummary;
     }>;
     static check(runId: string, userId: string, auditCtx?: AuditCtx): Promise<{
         run: mongoose.Document<unknown, {}, IStaffPayrollRun, {}, {}> & IStaffPayrollRun & Required<{
@@ -86,7 +82,6 @@ export declare class StaffPayrollRunService {
         }> & {
             __v: number;
         })[];
-        attendance: import("../payrollCommon/attendanceSummary.service").RunAttendanceSummary;
     }>;
     static approve(runId: string, userId: string, auditCtx?: AuditCtx): Promise<{
         run: mongoose.Document<unknown, {}, IStaffPayrollRun, {}, {}> & IStaffPayrollRun & Required<{
@@ -99,7 +94,6 @@ export declare class StaffPayrollRunService {
         }> & {
             __v: number;
         })[];
-        attendance: import("../payrollCommon/attendanceSummary.service").RunAttendanceSummary;
     }>;
     /**
      * SUBMITTED / CHECKED / APPROVED → RETURNED.
@@ -116,7 +110,6 @@ export declare class StaffPayrollRunService {
         }> & {
             __v: number;
         })[];
-        attendance: import("../payrollCommon/attendanceSummary.service").RunAttendanceSummary;
     }>;
     static markPaid(runId: string, paymentRef: string | undefined, userId: string, auditCtx?: AuditCtx): Promise<{
         run: mongoose.Document<unknown, {}, IStaffPayrollRun, {}, {}> & IStaffPayrollRun & Required<{
@@ -129,7 +122,6 @@ export declare class StaffPayrollRunService {
         }> & {
             __v: number;
         })[];
-        attendance: import("../payrollCommon/attendanceSummary.service").RunAttendanceSummary;
     }>;
     /** Export bank disbursement batch CSV (CBE / Awash / Dashen / All). */
     static exportBankDisbursement(runId: string, bankFilter?: string): Promise<{

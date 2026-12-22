@@ -51,6 +51,7 @@ export declare class EmployeeService {
             __v: number;
         })[];
     }>;
+    private static assertNoDuplicate;
     static create(data: Partial<IEmployee>, auditCtx?: {
         userId: string;
         ip?: string;

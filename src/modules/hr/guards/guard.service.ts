@@ -13,6 +13,7 @@ import { EmployeeCategory, EmployeeStatus, UserRole, GuardPosition } from '../..
 import bcrypt from 'bcryptjs';
 import { AuditService } from '../../../core/audit/AuditService';
 import { eventBus } from '../../../core/events/EventBus';
+import { DuplicateService } from '../employees/duplicate.service';
 
 /** Posts a guard can hold at a site; each one has its own pay tier in site compensation. */
 export const ASSIGNABLE_POSTS = ['GUARD', 'SITE_LEADER', 'SHIFT_LEADER', 'SUPERVISOR'] as const;
@@ -45,6 +46,13 @@ export class GuardService {
     try {
       const existingEmployee = await Employee.findOne({ email: data.email }, undefined, session ? { session } : undefined);
       if (existingEmployee) throw ApiError.conflict('Email already used by an employee');
+      const dupCheck = await DuplicateService.checkEmployee({ firstName: data.firstName, lastName: data.lastName, phone: data.phone, email: data.email });
+      if (dupCheck.duplicates.length > 0) {
+        const first = dupCheck.duplicates[0];
+        throw ApiError.conflict(
+          `Possible duplicate of ${first.employee.fullName} (${first.employee.employeeCode}) on ${first.reasons.join(', ')}. Confirm this is a different person to save anyway.`
+        );
+      }
       const prefix = 'VSP';
       const org = await Organization.findOneAndUpdate({ employeeCodePrefix: prefix }, { $inc: { nextEmployeeCode: 1 } }, { new: true, upsert: true, setDefaultsOnInsert: true });
       const nextCode = `${prefix}-${org!.nextEmployeeCode}`;

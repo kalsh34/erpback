@@ -437,14 +437,11 @@ exports.MODULE_ACCESS = [
             exports.PERMISSIONS.SERVICE_MANAGE,
         ],
     },
-    // AI Assistant module is switched off for now, so it is not offered in the
-    // Settings permission editor. PERMISSIONS.ASSISTANT_USE stays defined because
-    // modules/assistant/assistant.routes.ts still uses it.
-    // {
-    //   key: 'assistant',
-    //   label: 'AI Assistant',
-    //   permissions: [PERMISSIONS.ASSISTANT_USE],
-    // },
+    {
+        key: 'assistant',
+        label: 'AI Assistant',
+        permissions: [exports.PERMISSIONS.ASSISTANT_USE],
+    },
 ];
 exports.MODULE_ACCESS_KEYS = exports.MODULE_ACCESS.map((m) => m.key);
 // --- Role -> Permission Mapping ---
@@ -574,6 +571,7 @@ exports.ROLE_PERMISSIONS = {
         exports.PERMISSIONS.SOS_READ,
     ],
     [UserRole.HR_ADMIN]: [
+        exports.PERMISSIONS.ASSISTANT_USE,
         exports.PERMISSIONS.USER_READ,
         exports.PERMISSIONS.EMPLOYEE_CREATE,
         exports.PERMISSIONS.EMPLOYEE_READ,
@@ -620,6 +618,7 @@ exports.ROLE_PERMISSIONS = {
         exports.PERMISSIONS.SOS_MANAGE,
     ],
     [UserRole.FINANCE_OFFICER]: [
+        exports.PERMISSIONS.ASSISTANT_USE,
         exports.PERMISSIONS.USER_READ,
         exports.PERMISSIONS.EMPLOYEE_READ,
         exports.PERMISSIONS.SITE_READ,
@@ -659,6 +658,7 @@ exports.ROLE_PERMISSIONS = {
         exports.PERMISSIONS.BILL_MANAGE,
     ],
     [UserRole.OPERATIONS]: [
+        exports.PERMISSIONS.ASSISTANT_USE,
         exports.PERMISSIONS.EMPLOYEE_READ,
         exports.PERMISSIONS.CONTRACT_READ,
         exports.PERMISSIONS.GUARANTOR_READ,
@@ -696,6 +696,7 @@ exports.ROLE_PERMISSIONS = {
         exports.PERMISSIONS.SOS_RAISE,
     ],
     [UserRole.HEAD]: [
+        exports.PERMISSIONS.ASSISTANT_USE,
         exports.PERMISSIONS.USER_READ,
         exports.PERMISSIONS.EMPLOYEE_READ,
         exports.PERMISSIONS.SITE_READ,
@@ -726,6 +727,7 @@ exports.ROLE_PERMISSIONS = {
         exports.PERMISSIONS.PROFORMA_DISCOUNT,
     ],
     [UserRole.CEO]: [
+        exports.PERMISSIONS.ASSISTANT_USE,
         exports.PERMISSIONS.USER_READ,
         exports.PERMISSIONS.EMPLOYEE_READ,
         exports.PERMISSIONS.SITE_READ,

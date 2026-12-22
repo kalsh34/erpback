@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.EmployeeController = void 0;
 const employee_service_1 = require("./employee.service");
+const duplicate_service_1 = require("./duplicate.service");
 const Employee_1 = require("../../../models/Employee");
 const Contract_1 = require("../../../models/Contract");
 class EmployeeController {
@@ -16,6 +17,37 @@ class EmployeeController {
                 search: search,
             });
             res.json({ success: true, ...result });
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    static async duplicateScan(req, res, next) {
+        try {
+            const data = await duplicate_service_1.DuplicateService.scan({
+                reason: typeof req.query.reason === 'string' ? req.query.reason : undefined,
+                category: typeof req.query.category === 'string' ? req.query.category : undefined,
+                search: typeof req.query.search === 'string' ? req.query.search : undefined,
+            });
+            res.json({ success: true, data });
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    static async duplicateCheck(req, res, next) {
+        try {
+            const data = await duplicate_service_1.DuplicateService.checkEmployee(req.body || {});
+            res.json({ success: true, data });
+        }
+        catch (error) {
+            next(error);
+        }
+    }
+    static async guarantorDuplicateCheck(req, res, next) {
+        try {
+            const data = await duplicate_service_1.DuplicateService.checkGuarantor(req.body || {});
+            res.json({ success: true, data });
         }
         catch (error) {
             next(error);
