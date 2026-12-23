@@ -8,6 +8,7 @@ const router = Router();
 
 router.use(authenticate);
 
+router.get('/summary', authorize(PERMISSIONS.GUARANTOR_READ), controller.getSummaryByEmployee);
 router.get('/employee/:employeeId', authorize(PERMISSIONS.GUARANTOR_READ), controller.getByEmployeeId);
 router.get('/:id', authorize(PERMISSIONS.GUARANTOR_READ), controller.getById);
 router.post('/', authorize(PERMISSIONS.GUARANTOR_MANAGE), controller.create);

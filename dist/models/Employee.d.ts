@@ -27,7 +27,9 @@ export interface IEmployee extends Document {
     bankName?: string;
     bankBranch?: string;
     accountNumber?: string;
+    /** @deprecated Legacy fallback only. Pay comes from the ACTIVE contract. */
     salary?: number;
+    /** @deprecated Legacy fallback only. Allowances come from the ACTIVE contract. */
     transportAllowance?: number;
     /** Educational level, e.g. "Grade 8", "Grade 12", "Diploma", "Degree". */
     education?: string;

@@ -7,6 +7,8 @@ interface AuditCtx {
 export declare class GuarantorService {
     static getByEmployeeId(employeeId: string): Promise<IGuarantor[]>;
     static getById(id: string): Promise<IGuarantor>;
+    /** Aggregated guarantor counts per employee (one query for list pages). */
+    static getSummaryByEmployee(): Promise<any[]>;
     private static assertNoDuplicate;
     static create(data: Partial<IGuarantor>, auditCtx?: AuditCtx): Promise<IGuarantor>;
     static update(id: string, data: Partial<IGuarantor>, auditCtx?: AuditCtx): Promise<IGuarantor>;

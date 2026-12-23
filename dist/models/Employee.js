@@ -63,6 +63,7 @@ const employeeSchema = new mongoose_1.Schema({
     bankName: { type: String, trim: true },
     bankBranch: { type: String, trim: true },
     accountNumber: { type: String, trim: true },
+    // Legacy fallback fields only — the contract is the source of truth for pay.
     salary: { type: Number, default: 0 },
     transportAllowance: { type: Number, default: 0 },
     education: { type: String, trim: true },

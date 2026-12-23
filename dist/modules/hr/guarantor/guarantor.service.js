@@ -18,6 +18,37 @@ class GuarantorService {
             throw ApiError_1.ApiError.notFound('Guarantor not found');
         return guarantor;
     }
+    /** Aggregated guarantor counts per employee (one query for list pages). */
+    static async getSummaryByEmployee() {
+        return Guarantor_1.Guarantor.aggregate([
+            {
+                $group: {
+                    _id: '$employeeId',
+                    guarantorCount: { $sum: 1 },
+                    verifiedCount: {
+                        $sum: { $cond: [{ $eq: ['$verificationStatus', Guarantor_1.GuarantorVerificationStatus.VERIFIED] }, 1, 0] },
+                    },
+                    pendingCount: {
+                        $sum: { $cond: [{ $eq: ['$verificationStatus', Guarantor_1.GuarantorVerificationStatus.PENDING] }, 1, 0] },
+                    },
+                    rejectedCount: {
+                        $sum: { $cond: [{ $eq: ['$verificationStatus', Guarantor_1.GuarantorVerificationStatus.REJECTED] }, 1, 0] },
+                    },
+                },
+            },
+            {
+                $project: {
+                    _id: 0,
+                    employeeId: { $toString: '$_id' },
+                    guarantorCount: 1,
+                    verifiedCount: 1,
+                    pendingCount: 1,
+                    rejectedCount: 1,
+                    hasVerifiedGuarantor: { $gt: ['$verifiedCount', 0] },
+                },
+            },
+        ]);
+    }
     static async assertNoDuplicate(data, excludeGuarantorId, forceDuplicate) {
         if (forceDuplicate)
             return;

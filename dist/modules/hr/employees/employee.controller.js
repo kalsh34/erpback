@@ -166,10 +166,27 @@ class EmployeeController {
             const employees = await Employee_1.Employee.find({}).sort({ employeeCode: 1 }).lean();
             const employeeIds = employees.map((e) => e._id);
             const contracts = await Contract_1.Contract.find({ employeeId: { $in: employeeIds } }).lean();
+            const contractTime = (c) => new Date(c.contractStartDate || c.createdAt || 0).getTime();
             const contractMap = new Map();
             for (const c of contracts) {
                 const eid = c.employeeId?._id?.toString() || c.employeeId?.toString();
-                if (eid)
+                if (!eid)
+                    continue;
+                const prev = contractMap.get(eid);
+                // Prefer the ACTIVE contract; otherwise keep the newest contract.
+                if (!prev) {
+                    contractMap.set(eid, c);
+                    continue;
+                }
+                if (c.status === 'ACTIVE' && prev.status !== 'ACTIVE') {
+                    contractMap.set(eid, c);
+                    continue;
+                }
+                if (c.status === 'ACTIVE' && prev.status === 'ACTIVE' && contractTime(c) > contractTime(prev)) {
+                    contractMap.set(eid, c);
+                    continue;
+                }
+                if (prev.status !== 'ACTIVE' && contractTime(c) > contractTime(prev))
                     contractMap.set(eid, c);
             }
             const headers = [
@@ -191,7 +208,8 @@ class EmployeeController {
                     e.phone || '',
                     e.email || '',
                     e.gender || '',
-                    contract?.wage || '',
+                    // Prefer the ACTIVE contract wage; legacy Employee.salary is a fallback only.
+                    contract ? contract.wage : (e.salary ?? ''),
                     e.bankName || '',
                     e.accountNumber || '',
                     contract?.contractStartDate ? new Date(contract.contractStartDate).toISOString().split('T')[0] : '',

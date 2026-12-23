@@ -1,7 +1,17 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.remove = exports.reject = exports.verify = exports.update = exports.create = exports.getById = exports.getByEmployeeId = void 0;
+exports.remove = exports.reject = exports.verify = exports.update = exports.create = exports.getById = exports.getByEmployeeId = exports.getSummaryByEmployee = void 0;
 const guarantor_service_1 = require("./guarantor.service");
+const getSummaryByEmployee = async (_req, res, next) => {
+    try {
+        const data = await guarantor_service_1.GuarantorService.getSummaryByEmployee();
+        res.json({ success: true, data });
+    }
+    catch (err) {
+        next(err);
+    }
+};
+exports.getSummaryByEmployee = getSummaryByEmployee;
 const getByEmployeeId = async (req, res, next) => {
     try {
         const data = await guarantor_service_1.GuarantorService.getByEmployeeId(req.params.employeeId);

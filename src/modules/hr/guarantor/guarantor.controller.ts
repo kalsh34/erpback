@@ -1,6 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 import { GuarantorService } from './guarantor.service';
 
+export const getSummaryByEmployee = async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const data = await GuarantorService.getSummaryByEmployee();
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+};
+
 export const getByEmployeeId = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const data = await GuarantorService.getByEmployeeId(req.params.employeeId);

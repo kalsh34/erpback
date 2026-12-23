@@ -32,7 +32,12 @@ const STAFF_TRANSPORT_MESSAGE = 'transportAllowance applies to guard contracts o
     'set transportAllowance to 0 or omit it.';
 class ContractService {
     static async getByEmployeeId(employeeId) {
-        return Contract_1.Contract.findOne({ employeeId }).sort({ createdAt: -1 });
+        // Prefer the ACTIVE contract; fall back to the newest contract only when no
+        // ACTIVE contract exists.
+        const active = await Contract_1.Contract.findOne({ employeeId, status: 'ACTIVE' }).sort({ contractStartDate: -1, createdAt: -1 });
+        if (active)
+            return active;
+        return Contract_1.Contract.findOne({ employeeId }).sort({ contractStartDate: -1, createdAt: -1 });
     }
     /** Full salary-change history for one employee (newest first). */
     static async getSalaryHistory(employeeId) {

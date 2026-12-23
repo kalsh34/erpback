@@ -40,6 +40,7 @@ const types_1 = require("../../../types");
 const controller = __importStar(require("./guarantor.controller"));
 const router = (0, express_1.Router)();
 router.use(auth_1.authenticate);
+router.get('/summary', (0, rbac_1.authorize)(types_1.PERMISSIONS.GUARANTOR_READ), controller.getSummaryByEmployee);
 router.get('/employee/:employeeId', (0, rbac_1.authorize)(types_1.PERMISSIONS.GUARANTOR_READ), controller.getByEmployeeId);
 router.get('/:id', (0, rbac_1.authorize)(types_1.PERMISSIONS.GUARANTOR_READ), controller.getById);
 router.post('/', (0, rbac_1.authorize)(types_1.PERMISSIONS.GUARANTOR_MANAGE), controller.create);

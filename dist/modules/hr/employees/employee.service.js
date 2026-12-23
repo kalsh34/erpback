@@ -12,6 +12,7 @@ const SalaryHistory_1 = require("../../../models/SalaryHistory");
 const Guarantor_1 = require("../../../models/Guarantor");
 const FileAttachment_1 = require("../../../core/files/FileAttachment");
 const duplicate_service_1 = require("./duplicate.service");
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 class EmployeeService {
     static async getAll(query) {
         const { page = 1, limit = 20, category, status, search } = query;
@@ -21,16 +22,27 @@ class EmployeeService {
             filter.category = category;
         if (status)
             filter.status = status;
-        if (search) {
-            filter.$or = [
-                { firstName: { $regex: search, $options: 'i' } },
-                { lastName: { $regex: search, $options: 'i' } },
-                { employeeCode: { $regex: search, $options: 'i' } },
+        if (search && search.trim()) {
+            const term = search.trim();
+            const rx = new RegExp(escapeRegex(term), 'i');
+            const phoneDigits = (0, duplicate_service_1.normalizePhone)(term);
+            const or = [
+                { firstName: rx },
+                { middleName: rx },
+                { lastName: rx },
+                { employeeCode: rx },
+                { email: rx },
             ];
+            if (phoneDigits) {
+                or.push({ $expr: { $regexMatch: { input: { $ifNull: ['$phone', ''] }, regex: phoneDigits } } });
+            }
+            filter.$or = or;
         }
         // Join day = the day entered on the employee's active CONTRACT
         // (contractStartDate); falls back to the employee hireDate only when no
         // active contract exists yet.
+        // Guarantor counts and the active-contract flag are joined in one pass so
+        // list pages do not call the API once per employee.
         const [agg] = await Employee_1.Employee.aggregate([
             { $match: filter },
             {
@@ -46,11 +58,34 @@ class EmployeeService {
                 },
             },
             {
-                $addFields: {
-                    joinDate: { $ifNull: [{ $arrayElemAt: ['$contract.contractStartDate', 0] }, '$hireDate'] },
+                $lookup: {
+                    from: 'guarantors',
+                    let: { eid: '$_id' },
+                    pipeline: [
+                        { $match: { $expr: { $eq: ['$employeeId', '$$eid'] } } },
+                        {
+                            $group: {
+                                _id: null,
+                                count: { $sum: 1 },
+                                verified: { $sum: { $cond: [{ $eq: ['$verificationStatus', 'VERIFIED'] }, 1, 0] } },
+                            },
+                        },
+                    ],
+                    as: 'guarantorAgg',
                 },
             },
-            { $project: { contract: 0 } },
+            {
+                $addFields: {
+                    joinDate: { $ifNull: [{ $arrayElemAt: ['$contract.contractStartDate', 0] }, '$hireDate'] },
+                    guarantorCount: { $ifNull: [{ $arrayElemAt: ['$guarantorAgg.count', 0] }, 0] },
+                    verifiedGuarantorCount: { $ifNull: [{ $arrayElemAt: ['$guarantorAgg.verified', 0] }, 0] },
+                    hasVerifiedGuarantor: {
+                        $gt: [{ $ifNull: [{ $arrayElemAt: ['$guarantorAgg.verified', 0] }, 0] }, 0],
+                    },
+                    hasActiveContract: { $gt: [{ $size: '$contract' }, 0] },
+                },
+            },
+            { $project: { contract: 0, guarantorAgg: 0 } },
             {
                 $facet: {
                     data: [{ $sort: { createdAt: -1 } }, { $skip: skip }, { $limit: limit }],
@@ -75,12 +110,15 @@ class EmployeeService {
      */
     static async getDetail(id) {
         const employee = await this.getById(id);
-        const [contract, contractHistory, guarantors, files] = await Promise.all([
-            Contract_1.Contract.findOne({ employeeId: id, status: 'ACTIVE' }).sort({ contractStartDate: -1 }),
+        const [activeContract, contractHistory, guarantors, files] = await Promise.all([
+            Contract_1.Contract.findOne({ employeeId: id, status: 'ACTIVE' }).sort({ contractStartDate: -1, createdAt: -1 }),
             SalaryHistory_1.SalaryHistory.find({ employeeId: id }).sort({ effectiveFrom: -1 }).lean(),
             Guarantor_1.Guarantor.find({ employeeId: id }).sort({ createdAt: -1 }),
             FileAttachment_1.FileAttachment.find({ entityType: 'employee', entityId: id }).sort({ createdAt: -1 }).lean(),
         ]);
+        // Prefer the ACTIVE contract; fall back to the newest contract only when no
+        // ACTIVE contract exists.
+        const contract = activeContract || await Contract_1.Contract.findOne({ employeeId: id }).sort({ contractStartDate: -1, createdAt: -1 });
         return { employee, contract, contractHistory, guarantors, documents: employee.documents || [], files };
     }
     static async assertNoDuplicate(data, excludeId, forceDuplicate) {

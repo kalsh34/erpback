@@ -1,4 +1,4 @@
-import { Guarantor, IGuarantor, GuarantorType, GuarantorVerificationStatus } from '../../../models/Guarantor';
+import { Guarantor, IGuarantor, GuarantorVerificationStatus } from '../../../models/Guarantor';
 import { Employee } from '../../../models/Employee';
 import { activateEmployeeIfEligible } from '../employees/activation';
 import { ApiError } from '../../../common/ApiError';
@@ -21,6 +21,38 @@ export class GuarantorService {
     const guarantor = await Guarantor.findById(id);
     if (!guarantor) throw ApiError.notFound('Guarantor not found');
     return guarantor;
+  }
+
+  /** Aggregated guarantor counts per employee (one query for list pages). */
+  static async getSummaryByEmployee() {
+    return Guarantor.aggregate([
+      {
+        $group: {
+          _id: '$employeeId',
+          guarantorCount: { $sum: 1 },
+          verifiedCount: {
+            $sum: { $cond: [{ $eq: ['$verificationStatus', GuarantorVerificationStatus.VERIFIED] }, 1, 0] },
+          },
+          pendingCount: {
+            $sum: { $cond: [{ $eq: ['$verificationStatus', GuarantorVerificationStatus.PENDING] }, 1, 0] },
+          },
+          rejectedCount: {
+            $sum: { $cond: [{ $eq: ['$verificationStatus', GuarantorVerificationStatus.REJECTED] }, 1, 0] },
+          },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          employeeId: { $toString: '$_id' },
+          guarantorCount: 1,
+          verifiedCount: 1,
+          pendingCount: 1,
+          rejectedCount: 1,
+          hasVerifiedGuarantor: { $gt: ['$verifiedCount', 0] },
+        },
+      },
+    ]);
   }
 
   private static async assertNoDuplicate(data: any, excludeGuarantorId?: string, forceDuplicate?: boolean) {

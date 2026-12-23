@@ -35,7 +35,11 @@ const STAFF_TRANSPORT_MESSAGE =
 
 export class ContractService {
   static async getByEmployeeId(employeeId: string): Promise<IContract | null> {
-    return Contract.findOne({ employeeId }).sort({ createdAt: -1 });
+    // Prefer the ACTIVE contract; fall back to the newest contract only when no
+    // ACTIVE contract exists.
+    const active = await Contract.findOne({ employeeId, status: 'ACTIVE' }).sort({ contractStartDate: -1, createdAt: -1 });
+    if (active) return active;
+    return Contract.findOne({ employeeId }).sort({ contractStartDate: -1, createdAt: -1 });
   }
 
   /** Full salary-change history for one employee (newest first). */

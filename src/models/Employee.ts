@@ -23,7 +23,9 @@ export interface IEmployee extends Document {
   bankName?: string;
   bankBranch?: string;
   accountNumber?: string;
+  /** @deprecated Legacy fallback only. Pay comes from the ACTIVE contract. */
   salary?: number;
+  /** @deprecated Legacy fallback only. Allowances come from the ACTIVE contract. */
   transportAllowance?: number;
   /** Educational level, e.g. "Grade 8", "Grade 12", "Diploma", "Degree". */
   education?: string;
@@ -75,6 +77,7 @@ const employeeSchema = new Schema<IEmployee>(
     bankName: { type: String, trim: true },
     bankBranch: { type: String, trim: true },
     accountNumber: { type: String, trim: true },
+    // Legacy fallback fields only — the contract is the source of truth for pay.
     salary: { type: Number, default: 0 },
     transportAllowance: { type: Number, default: 0 },
     education: { type: String, trim: true },
