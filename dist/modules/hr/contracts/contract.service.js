@@ -9,6 +9,7 @@ const activation_1 = require("../employees/activation");
 const ApiError_1 = require("../../../common/ApiError");
 const AuditService_1 = require("../../../core/audit/AuditService");
 const EventBus_1 = require("../../../core/events/EventBus");
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** The pay-package fields recorded in SalaryHistory on every change. */
 const PAY_FIELDS = [
     'wage',
@@ -45,20 +46,229 @@ class ContractService {
     }
     static async getAll(query) {
         const { page = 1, limit = 20, status, search } = query;
-        const skip = (page - 1) * limit;
-        const filter = {};
+        if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100)
+            throw ApiError_1.ApiError.badRequest('Page must be at least 1 and limit must be between 1 and 100.');
+        if (search && search.length > 100)
+            throw ApiError_1.ApiError.badRequest('Search must be 100 characters or fewer.');
+        const dateValue = (value) => {
+            if (!value)
+                return undefined;
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(value))
+                throw ApiError_1.ApiError.badRequest('Contract dates must use YYYY-MM-DD.');
+            const d = new Date(`${value}T00:00:00.000Z`);
+            if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value)
+                throw ApiError_1.ApiError.badRequest('Select a valid contract date.');
+            return d;
+        };
+        const startFrom = dateValue(query.startFrom), startTo = dateValue(query.startTo);
+        const endFrom = dateValue(query.endFrom), endTo = dateValue(query.endTo);
+        if (startFrom && startTo && startFrom > startTo)
+            throw ApiError_1.ApiError.badRequest('Start date range is invalid.');
+        if (endFrom && endTo && endFrom > endTo)
+            throw ApiError_1.ApiError.badRequest('End date range is invalid.');
+        if (status && !['ACTIVE', 'EXPIRED', 'TERMINATED'].includes(status))
+            throw ApiError_1.ApiError.badRequest('Select a valid contract status.');
+        if (query.expiryWindow !== undefined && (!Number.isInteger(query.expiryWindow) || query.expiryWindow < 1 || query.expiryWindow > 365))
+            throw ApiError_1.ApiError.badRequest('Expiry window must be between 1 and 365 days.');
+        if (query.minSalary !== undefined && (!Number.isFinite(query.minSalary) || query.minSalary < 0))
+            throw ApiError_1.ApiError.badRequest('Minimum salary must be zero or more.');
+        if (query.maxSalary !== undefined && (!Number.isFinite(query.maxSalary) || query.maxSalary < 0))
+            throw ApiError_1.ApiError.badRequest('Maximum salary must be zero or more.');
+        if (query.minSalary !== undefined && query.maxSalary !== undefined && query.minSalary > query.maxSalary)
+            throw ApiError_1.ApiError.badRequest('Salary range is invalid.');
+        const match = {};
         if (status)
-            filter.status = status;
-        if (search) {
-            filter.$or = [
-                { contractType: { $regex: search, $options: 'i' } },
-            ];
+            match.status = status;
+        if (query.contractType)
+            match.contractType = new RegExp(escapeRegex(query.contractType), 'i');
+        if (startFrom || startTo)
+            match.contractStartDate = { ...(startFrom ? { $gte: startFrom } : {}), ...(startTo ? { $lte: new Date(`${query.startTo}T23:59:59.999Z`) } : {}) };
+        if (endFrom || endTo)
+            match.contractEndDate = { ...(endFrom ? { $gte: endFrom } : {}), ...(endTo ? { $lte: new Date(`${query.endTo}T23:59:59.999Z`) } : {}) };
+        if (query.pensionEnrolled !== undefined)
+            match.pensionEnrolled = query.pensionEnrolled;
+        if (query.minSalary !== undefined || query.maxSalary !== undefined)
+            match.wage = { ...(query.minSalary !== undefined ? { $gte: query.minSalary } : {}), ...(query.maxSalary !== undefined ? { $lte: query.maxSalary } : {}) };
+        if (query.incomplete)
+            match.$or = [{ contractEndDate: { $exists: false } }, { department: { $in: ['', null] } }, { jobPosition: { $in: ['', null] } }, { wage: { $lte: 0 } }];
+        if (query.expiryWindow !== undefined) {
+            const now = new Date();
+            match.contractEndDate = { $gte: now, $lte: new Date(now.getTime() + query.expiryWindow * 86400000) };
+            match.status = 'ACTIVE';
         }
-        const [contracts, total] = await Promise.all([
-            Contract_1.Contract.find(filter).populate('employeeId', 'firstName middleName lastName employeeCode').sort({ createdAt: -1 }).skip(skip).limit(limit),
-            Contract_1.Contract.countDocuments(filter),
-        ]);
-        return { data: contracts, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+        const skip = (page - 1) * limit;
+        const pipeline = [
+            { $match: match },
+            { $lookup: { from: 'employees', localField: 'employeeId', foreignField: '_id', as: 'employee' } },
+            { $unwind: '$employee' },
+        ];
+        if (query.department)
+            pipeline.push({ $match: { 'employee.department': { $regex: escapeRegex(query.department), $options: 'i' } } });
+        if (query.position)
+            pipeline.push({ $match: { $or: [{ jobPosition: { $regex: escapeRegex(query.position), $options: 'i' } }, { 'employee.position': { $regex: escapeRegex(query.position), $options: 'i' } }] } });
+        if (query.category)
+            pipeline.push({ $match: { 'employee.category': query.category } });
+        if (query.employeeStatus)
+            pipeline.push({ $match: { 'employee.status': query.employeeStatus } });
+        if (search) {
+            const safe = escapeRegex(search);
+            pipeline.push({ $match: { $or: [
+                        { contractType: { $regex: safe, $options: 'i' } }, { 'employee.firstName': { $regex: safe, $options: 'i' } },
+                        { 'employee.middleName': { $regex: safe, $options: 'i' } }, { 'employee.lastName': { $regex: safe, $options: 'i' } },
+                        { 'employee.employeeCode': { $regex: safe, $options: 'i' } }, { 'employee.phone': { $regex: safe, $options: 'i' } },
+                    ] } });
+        }
+        pipeline.push({ $facet: { data: [{ $sort: { contractStartDate: -1, createdAt: -1 } }, { $skip: skip }, { $limit: limit }, { $project: { 'employee.salary': 0, 'employee.transportAllowance': 0, 'employee.bankName': 0, 'employee.bankBranch': 0, 'employee.accountNumber': 0, 'employee.documents': 0 } }], total: [{ $count: 'count' }] } });
+        const [result] = await Contract_1.Contract.aggregate(pipeline);
+        const contracts = result?.data || [];
+        const total = result?.total?.[0]?.count || 0;
+        return { data: contracts.map((c) => ({ ...c, employeeId: c.employee })), pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+    }
+    static async getOverview(query) {
+        const { page = 1, limit = 20, search } = query;
+        if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 1000)
+            throw ApiError_1.ApiError.badRequest('Page must be at least 1 and limit must be between 1 and 1000.');
+        if (search && search.length > 100)
+            throw ApiError_1.ApiError.badRequest('Search must be 100 characters or fewer.');
+        const dateValue = (value) => {
+            if (!value)
+                return undefined;
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(value))
+                throw ApiError_1.ApiError.badRequest('Contract dates must use YYYY-MM-DD.');
+            const d = new Date(`${value}T00:00:00.000Z`);
+            if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value)
+                throw ApiError_1.ApiError.badRequest('Select a valid contract date.');
+            return d;
+        };
+        const startFrom = dateValue(query.startFrom), startTo = dateValue(query.startTo);
+        const endFrom = dateValue(query.endFrom), endTo = dateValue(query.endTo);
+        if (startFrom && startTo && startFrom > startTo)
+            throw ApiError_1.ApiError.badRequest('Start date range is invalid.');
+        if (endFrom && endTo && endFrom > endTo)
+            throw ApiError_1.ApiError.badRequest('End date range is invalid.');
+        if (query.status && !['ACTIVE', 'EXPIRED', 'TERMINATED'].includes(query.status))
+            throw ApiError_1.ApiError.badRequest('Select a valid contract status.');
+        if (query.employeeStatus && !Object.values(types_1.EmployeeStatus).includes(query.employeeStatus))
+            throw ApiError_1.ApiError.badRequest('Select a valid employee status.');
+        if (query.category && !Object.values(types_1.EmployeeCategory).includes(query.category))
+            throw ApiError_1.ApiError.badRequest('Select a valid employee category.');
+        if (query.expiryWindow !== undefined && (!Number.isInteger(query.expiryWindow) || query.expiryWindow < 1 || query.expiryWindow > 365))
+            throw ApiError_1.ApiError.badRequest('Expiry window must be between 1 and 365 days.');
+        if (query.minSalary !== undefined && (!Number.isFinite(query.minSalary) || query.minSalary < 0))
+            throw ApiError_1.ApiError.badRequest('Minimum salary must be zero or more.');
+        if (query.maxSalary !== undefined && (!Number.isFinite(query.maxSalary) || query.maxSalary < 0))
+            throw ApiError_1.ApiError.badRequest('Maximum salary must be zero or more.');
+        if (query.minSalary !== undefined && query.maxSalary !== undefined && query.minSalary > query.maxSalary)
+            throw ApiError_1.ApiError.badRequest('Salary range is invalid.');
+        const employeeMatch = {};
+        if (query.department)
+            employeeMatch.department = { $regex: escapeRegex(query.department), $options: 'i' };
+        if (query.employeeStatus)
+            employeeMatch.status = query.employeeStatus;
+        if (query.category)
+            employeeMatch.category = query.category;
+        const now = new Date();
+        const contractConditions = (v) => {
+            const f = (name) => `$$${v}.${name}`;
+            const conds = [];
+            if (query.contractType)
+                conds.push({ $regexMatch: { input: { $ifNull: [f('contractType'), ''] }, regex: escapeRegex(query.contractType), options: 'i' } });
+            if (query.status)
+                conds.push({ $eq: [f('status'), query.status] });
+            if (startFrom)
+                conds.push({ $gte: [f('contractStartDate'), startFrom] });
+            if (startTo)
+                conds.push({ $lte: [f('contractStartDate'), new Date(`${query.startTo}T23:59:59.999Z`)] });
+            if (endFrom)
+                conds.push({ $gte: [f('contractEndDate'), endFrom] });
+            if (endTo)
+                conds.push({ $lte: [f('contractEndDate'), new Date(`${query.endTo}T23:59:59.999Z`)] });
+            if (query.pensionEnrolled !== undefined)
+                conds.push({ $eq: [f('pensionEnrolled'), query.pensionEnrolled] });
+            if (query.minSalary !== undefined)
+                conds.push({ $gte: [f('wage'), query.minSalary] });
+            if (query.maxSalary !== undefined)
+                conds.push({ $lte: [f('wage'), query.maxSalary] });
+            if (query.expiryWindow !== undefined) {
+                conds.push({ $eq: [f('status'), 'ACTIVE'] });
+                conds.push({ $gte: [f('contractEndDate'), now] });
+                conds.push({ $lte: [f('contractEndDate'), new Date(now.getTime() + query.expiryWindow * 86400000)] });
+            }
+            if (query.incomplete) {
+                conds.push({ $or: [
+                        { $eq: [{ $ifNull: [f('contractEndDate'), null] }, null] },
+                        { $eq: [{ $ifNull: [f('department'), ''] }, ''] },
+                        { $eq: [{ $ifNull: [f('jobPosition'), ''] }, ''] },
+                        { $lte: [{ $ifNull: [f('wage'), 0] }, 0] },
+                    ] });
+            }
+            return conds;
+        };
+        const hasContractFilter = contractConditions('c').length > 0;
+        const pipeline = [
+            { $match: employeeMatch },
+            { $lookup: {
+                    from: 'contracts', let: { eid: '$_id' },
+                    pipeline: [
+                        { $match: { $expr: { $eq: ['$employeeId', '$$eid'] } } },
+                        { $addFields: { __activeFirst: { $cond: [{ $eq: ['$status', 'ACTIVE'] }, 0, 1] } } },
+                        { $sort: { __activeFirst: 1, contractStartDate: -1, createdAt: -1 } },
+                        { $project: { __activeFirst: 0 } },
+                    ], as: 'contracts',
+                } },
+            { $addFields: { matchingContracts: hasContractFilter ? { $filter: { input: '$contracts', as: 'c', cond: { $and: contractConditions('c') } } } : '$contracts' } },
+            ...(query.noContract ? [{ $match: { contracts: { $size: 0 } } }] : hasContractFilter ? [{ $match: { 'matchingContracts.0': { $exists: true } } }] : []),
+            { $addFields: { contract: { $arrayElemAt: ['$matchingContracts', 0] } } },
+        ];
+        if (search) {
+            const safe = escapeRegex(search.trim());
+            pipeline.push({ $match: { $or: [
+                        { firstName: { $regex: safe, $options: 'i' } }, { middleName: { $regex: safe, $options: 'i' } }, { lastName: { $regex: safe, $options: 'i' } },
+                        { employeeCode: { $regex: safe, $options: 'i' } }, { phone: { $regex: safe, $options: 'i' } },
+                        { 'contracts.contractType': { $regex: safe, $options: 'i' } },
+                    ] } });
+        }
+        if (query.position) {
+            const rx = { $regex: escapeRegex(query.position), $options: 'i' };
+            pipeline.push({ $match: { $or: [{ position: rx }, { 'contract.jobPosition': rx }] } });
+        }
+        pipeline.push({ $project: {
+                _id: 0,
+                employee: {
+                    _id: '$_id', employeeCode: '$employeeCode', firstName: '$firstName', middleName: '$middleName', lastName: '$lastName',
+                    category: '$category', status: '$status', department: '$department', position: '$position', phone: '$phone', email: '$email',
+                    hireDate: '$hireDate', homeSiteId: '$homeSiteId', companyId: '$companyId',
+                },
+                contract: 1,
+            } });
+        const order = query.sortOrder === 'asc' ? 1 : -1;
+        const sorts = {
+            employeeCode: { 'employee.employeeCode': order },
+            employeeName: { 'employee.firstName': order, 'employee.lastName': order },
+            contractStartDate: { 'contract.contractStartDate': order },
+            contractEndDate: { 'contract.contractEndDate': order },
+            status: { 'contract.status': order },
+        };
+        const sort = sorts[query.sortBy || ''] || { 'employee.employeeCode': 1 };
+        pipeline.push({ $facet: {
+                data: [{ $sort: sort }, { $skip: (page - 1) * limit }, { $limit: limit }],
+                total: [{ $count: 'count' }],
+                summary: [{ $group: {
+                            _id: null, total: { $sum: 1 },
+                            active: { $sum: { $cond: [{ $eq: ['$contract.status', 'ACTIVE'] }, 1, 0] } },
+                            expired: { $sum: { $cond: [{ $eq: ['$contract.status', 'EXPIRED'] }, 1, 0] } },
+                            terminated: { $sum: { $cond: [{ $eq: ['$contract.status', 'TERMINATED'] }, 1, 0] } },
+                            noContract: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$contract', null] }, null] }, 1, 0] } },
+                        } }],
+            } });
+        const [result] = await Employee_1.Employee.aggregate(pipeline);
+        const total = result?.total?.[0]?.count || 0;
+        const s = result?.summary?.[0] || { total: 0, active: 0, expired: 0, terminated: 0, noContract: 0 };
+        return {
+            data: result?.data || [],
+            summary: { total: s.total || 0, active: s.active || 0, expired: s.expired || 0, terminated: s.terminated || 0, noContract: s.noContract || 0 },
+            pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+        };
     }
     static async assertStaffTransportField(employeeId, incoming) {
         const value = Number(incoming?.transportAllowance ?? 0);

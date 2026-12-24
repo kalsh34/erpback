@@ -415,6 +415,7 @@ export class GuardService {
     assignment?: 'assigned' | 'unassigned';
     status?: string;
     search?: string;
+    role?: AssignablePost;
   } = {}) {
     const employeeQuery: Record<string, unknown> = { category: EmployeeCategory.GUARD };
     if (filters.status && filters.status !== 'active') employeeQuery.status = filters.status;
@@ -424,24 +425,46 @@ export class GuardService {
       employeeQuery.$or = [{ firstName: rx }, { lastName: rx }, { employeeCode: rx }];
     }
 
-    const employees = await Employee.find(employeeQuery).sort({ employeeCode: 1 });
-    const rows = await Promise.all(employees.map(async (emp) => {
-      const profile = await GuardProfile.findOne({ employeeId: emp._id });
-      const currentAssignments = await PrimarySiteAssignment.find({ guardId: emp._id, isCurrent: true }).populate('siteId');
-      return { employee: emp, profile, currentAssignments };
-    }));
+    if (filters.search && filters.search.length > 100) throw ApiError.badRequest('Search must be 100 characters or fewer.');
+    if (filters.siteId && !mongoose.isValidObjectId(filters.siteId)) throw ApiError.badRequest('Select a valid site.');
+    if (filters.assignment && !['assigned', 'unassigned'].includes(filters.assignment)) throw ApiError.badRequest('Assignment filter must be assigned or unassigned.');
+    if (filters.role && !(ASSIGNABLE_POSTS as readonly string[]).includes(filters.role)) throw ApiError.badRequest('Select a valid assignment role.');
+    if (filters.status && filters.status !== 'active' && !Object.values(EmployeeStatus).includes(filters.status as EmployeeStatus)) throw ApiError.badRequest('Select a valid guard status.');
+    if (filters.assignment === 'unassigned' && (filters.siteId || filters.role)) return [];
 
-    return rows.filter((row) => {
-      if (filters.siteId) {
-        const match = row.currentAssignments.some(
-          (a) => ((a.siteId as any)?._id || a.siteId)?.toString() === filters.siteId
-        );
-        if (!match) return false;
-      }
-      if (filters.assignment === 'assigned' && row.currentAssignments.length === 0) return false;
-      if (filters.assignment === 'unassigned' && row.currentAssignments.length > 0) return false;
-      return true;
-    });
+    // Narrow the employee query using assignment relationships before loading rows.
+    // All related data is fetched in batches; query count no longer grows per guard.
+    const assignmentQuery: Record<string, unknown> = { isCurrent: true };
+    if (filters.siteId) assignmentQuery.siteId = filters.siteId;
+    if (filters.role) assignmentQuery.role = filters.role;
+    const matchingGuardIds = (filters.siteId || filters.role || filters.assignment === 'assigned')
+      ? (await PrimarySiteAssignment.distinct('guardId', assignmentQuery)).map((id) => id.toString())
+      : null;
+    if (matchingGuardIds) employeeQuery._id = { $in: matchingGuardIds };
+    if (filters.assignment === 'unassigned') {
+      const assignedIds = (await PrimarySiteAssignment.distinct('guardId', { isCurrent: true })).map((id) => id.toString());
+      employeeQuery._id = { $nin: assignedIds };
+    }
+
+    const employees = await Employee.find(employeeQuery).sort({ employeeCode: 1 });
+    const guardIds = employees.map((emp) => emp._id);
+    const [profiles, assignments] = await Promise.all([
+      GuardProfile.find({ employeeId: { $in: guardIds } }),
+      PrimarySiteAssignment.find({ guardId: { $in: guardIds }, isCurrent: true }).populate('siteId').sort({ effectiveFrom: -1 }),
+    ]);
+    const profileByGuard = new Map(profiles.map((profile) => [profile.employeeId.toString(), profile]));
+    const assignmentsByGuard = new Map<string, typeof assignments>();
+    for (const assignment of assignments) {
+      const key = assignment.guardId.toString();
+      const list = assignmentsByGuard.get(key) || [];
+      list.push(assignment);
+      assignmentsByGuard.set(key, list);
+    }
+    return employees.map((employee) => ({
+      employee,
+      profile: profileByGuard.get(employee._id.toString()) || null,
+      currentAssignments: assignmentsByGuard.get(employee._id.toString()) || [],
+    }));
   }
 
   static async getGuardDetail(employeeId: string) {

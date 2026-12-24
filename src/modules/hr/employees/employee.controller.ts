@@ -9,16 +9,32 @@ interface AuthenticatedRequest extends Request {
   user?: AuthUser;
 }
 
+const csvCell = (value: unknown) => {
+  const text = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
 export class EmployeeController {
   static async getAll(req: QueryRequest, res: Response, next: NextFunction) {
     try {
       const { page, limit, category, status, search } = req.query;
       const result = await EmployeeService.getAll({
-        page: parseInt(page as string) || 1,
-        limit: parseInt(limit as string) || 20,
+        page: parseInt(page as string, 10) || 1,
+        limit: parseInt(limit as string, 10) || 20,
         category: category as any,
         status: status as any,
         search: search as string,
+        department: typeof req.query.department === 'string' ? req.query.department : undefined,
+        position: typeof req.query.position === 'string' ? req.query.position : undefined,
+        joinedFrom: typeof req.query.joinedFrom === 'string' ? req.query.joinedFrom : undefined,
+        joinedTo: typeof req.query.joinedTo === 'string' ? req.query.joinedTo : undefined,
+        contractStatus: typeof req.query.contractStatus === 'string' ? req.query.contractStatus : undefined,
+        guarantorStatus: typeof req.query.guarantorStatus === 'string' ? req.query.guarantorStatus : undefined,
+        companyId: typeof req.query.companyId === 'string' ? req.query.companyId : undefined,
+        siteId: typeof req.query.siteId === 'string' ? req.query.siteId : undefined,
+        sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : undefined,
+        sortOrder: typeof req.query.sortOrder === 'string' ? req.query.sortOrder : undefined,
       });
       res.json({ success: true, ...result });
     } catch (error) { next(error); }
@@ -139,11 +155,31 @@ export class EmployeeController {
     } catch (error) { next(error); }
   }
 
-  static async exportCsv(_req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  static async exportCsv(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      const employees = await Employee.find({}).sort({ employeeCode: 1 }).lean();
+      const query = req.query as Record<string, string | undefined>;
+      const employees: any[] = [];
+      const limit = 1000;
+      for (let page = 1; ; page += 1) {
+        const result = await EmployeeService.getAll({
+          page, limit,
+          category: query.category as any,
+          status: query.status as any,
+          search: query.search,
+          department: query.department,
+          position: query.position,
+          joinedFrom: query.joinedFrom,
+          joinedTo: query.joinedTo,
+          contractStatus: query.contractStatus,
+          guarantorStatus: query.guarantorStatus,
+          companyId: query.companyId,
+          siteId: query.siteId,
+        });
+        employees.push(...result.data);
+        if (page >= result.pagination.totalPages) break;
+      }
       const employeeIds = employees.map((e: any) => e._id);
-      const contracts = await Contract.find({ employeeId: { $in: employeeIds } }).lean();
+      const contracts = await Contract.find({ employeeId: { $in: employeeIds } }).select('employeeId contractStartDate contractType pensionEnrolled status').lean();
 
       const contractTime = (c: any) => new Date(c.contractStartDate || c.createdAt || 0).getTime();
       const contractMap = new Map<string, any>();
@@ -163,9 +199,7 @@ export class EmployeeController {
 
       const headers = [
         'Code', 'First Name', 'Last Name', 'Category', 'Status', 'Department', 'Position',
-        'Phone', 'Email', 'Gender',
-        'Wage/Salary', 'Bank Name', 'Account Number',
-        'Contract Start', 'Contract Type',        'Pension Enrolled',
+        'Phone', 'Email', 'Gender', 'Hire Date', 'Contract Start', 'Contract Type', 'Pension Enrolled',
       ];
 
       const rows = employees.map((e: any) => {
@@ -181,22 +215,30 @@ export class EmployeeController {
           e.phone || '',
           e.email || '',
           e.gender || '',
-          // Prefer the ACTIVE contract wage; legacy Employee.salary is a fallback only.
-          contract ? contract.wage : (e.salary ?? ''),
-          e.bankName || '',
-          e.accountNumber || '',
+          e.hireDate ? new Date(e.hireDate).toISOString().slice(0, 10) : '',
           contract?.contractStartDate ? new Date(contract.contractStartDate).toISOString().split('T')[0] : '',
           contract?.contractType || '',
           contract?.pensionEnrolled !== undefined ? (contract.pensionEnrolled ? 'Yes' : 'No') : '',
         ];
       });
 
-      const csv = [headers, ...rows].map(row =>
-        row.map((cell: any) => `"${String(cell).replace(/"/g, '""')}"`).join(',')
-      ).join('\n');
+      const appliedFilters = Object.fromEntries(Object.entries(query).filter(([, value]) => typeof value === 'string' && value.trim() !== ''));
+      const activeCount = employees.filter((e: any) => e.status === 'ACTIVE' || e.status === 'CONTRACTED').length;
+      const lines: unknown[][] = [
+        ['Employee Master List'],
+        ['Generated', new Date().toISOString()],
+        ['Filters', JSON.stringify(appliedFilters)],
+        ['Record Count', rows.length],
+        ['Totals', `Total: ${rows.length}; Active/Contracted: ${activeCount}; Inactive/Terminated: ${rows.length - activeCount}`],
+        [],
+        headers,
+        ...rows,
+      ];
+      const csv = lines.map(row => row.map(csvCell).join(',')).join('\n');
 
-      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename=employees-${new Date().toISOString().split('T')[0]}.csv`);
+      res.setHeader('X-Report-Count', String(rows.length));
       res.send(csv);
     } catch (error) { next(error); }
   }

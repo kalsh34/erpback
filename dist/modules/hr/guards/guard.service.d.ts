@@ -135,6 +135,7 @@ export declare class GuardService {
         assignment?: 'assigned' | 'unassigned';
         status?: string;
         search?: string;
+        role?: AssignablePost;
     }): Promise<{
         employee: mongoose.Document<unknown, {}, import("../../../models/Employee").IEmployee, {}, {}> & import("../../../models/Employee").IEmployee & Required<{
             _id: mongoose.Types.ObjectId;

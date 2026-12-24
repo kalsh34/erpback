@@ -3,6 +3,14 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.GuardController = void 0;
 const guard_service_1 = require("./guard.service");
 const guardImport_service_1 = require("./guardImport.service");
+const types_1 = require("../../../types");
+const canSeeGuardRates = (req) => !!req.user?.permissions?.includes(types_1.PERMISSIONS.GUARD_PAYROLL_RATES);
+const hideAssignmentRates = (assignment) => {
+    if (assignment) {
+        assignment.hourlyRate = undefined;
+        assignment.transportAllowance = undefined;
+    }
+};
 class GuardController {
     static async registerGuard(req, res, next) {
         try {
@@ -33,6 +41,8 @@ class GuardController {
     static async getGuardSites(req, res, next) {
         try {
             const sites = await guard_service_1.GuardService.getGuardSites(req.params.guardId);
+            if (!canSeeGuardRates(req))
+                sites.forEach(hideAssignmentRates);
             res.json({ success: true, data: sites });
         }
         catch (error) {
@@ -59,7 +69,18 @@ class GuardController {
                 assignment: typeof req.query.assignment === 'string' ? req.query.assignment : undefined,
                 status: typeof req.query.status === 'string' ? req.query.status : undefined,
                 search: typeof req.query.search === 'string' ? req.query.search : undefined,
+                role: typeof req.query.role === 'string' ? req.query.role : undefined,
             });
+            if (!canSeeGuardRates(req)) {
+                for (const row of guards) {
+                    if (row.profile) {
+                        row.profile.rate = undefined;
+                        row.profile.transportAllowance = undefined;
+                    }
+                    for (const assignment of row.currentAssignments)
+                        hideAssignmentRates(assignment);
+                }
+            }
             res.json({ success: true, data: guards });
         }
         catch (error) {
@@ -69,6 +90,13 @@ class GuardController {
     static async getGuardDetail(req, res, next) {
         try {
             const detail = await guard_service_1.GuardService.getGuardDetail(req.params.employeeId);
+            if (!canSeeGuardRates(req) && detail) {
+                if (detail.profile) {
+                    detail.profile.rate = undefined;
+                    detail.profile.transportAllowance = undefined;
+                }
+                detail.assignments.forEach(hideAssignmentRates);
+            }
             res.json({ success: true, data: detail });
         }
         catch (error) {

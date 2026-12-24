@@ -93,12 +93,10 @@ export class ModuleReportsService {
         $project: {
           _id: 0, employeeCode: 1, fullName: 1, category: 1, status: 1,
           department: 1, position: 1, joinDate: 1, phone: 1, email: 1,
-          basicSalary: 1, bankName: 1, accountNumber: 1,
         },
       },
     ]);
 
-    const totalMonthlyWage = rows.reduce((s, r) => s + (Number(r.basicSalary) || 0), 0);
     const byCategory: Record<string, number> = {};
     const byStatus: Record<string, number> = {};
     for (const r of rows) {
@@ -109,7 +107,7 @@ export class ModuleReportsService {
       report: 'HR_EMPLOYEES',
       generatedAt: new Date(),
       filters: q as Record<string, unknown>,
-      summary: { total: rows.length, byCategory, byStatus, totalMonthlyWage: r2(totalMonthlyWage) },
+      summary: { total: rows.length, byCategory, byStatus },
       rows,
     };
   }

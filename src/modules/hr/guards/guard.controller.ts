@@ -2,6 +2,12 @@ import { Request, Response, NextFunction } from 'express';
 import { GuardService } from './guard.service';
 import { GuardImportService } from './guardImport.service';
 import { AuthUser } from '../../../middleware/auth';
+import { PERMISSIONS } from '../../../types';
+
+const canSeeGuardRates = (req: Request) => !!req.user?.permissions?.includes(PERMISSIONS.GUARD_PAYROLL_RATES);
+const hideAssignmentRates = (assignment: any) => {
+  if (assignment) { assignment.hourlyRate = undefined; assignment.transportAllowance = undefined; }
+};
 
 interface AuthenticatedRequest extends Request {
   user?: AuthUser;
@@ -33,6 +39,7 @@ export class GuardController {
   static async getGuardSites(req: Request, res: Response, next: NextFunction) {
     try {
       const sites = await GuardService.getGuardSites(req.params.guardId);
+      if (!canSeeGuardRates(req)) sites.forEach(hideAssignmentRates);
       res.json({ success: true, data: sites });
     } catch (error) { next(error); }
   }
@@ -55,7 +62,14 @@ export class GuardController {
         assignment: typeof req.query.assignment === 'string' ? (req.query.assignment as 'assigned' | 'unassigned') : undefined,
         status: typeof req.query.status === 'string' ? req.query.status : undefined,
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        role: typeof req.query.role === 'string' ? req.query.role as any : undefined,
       });
+      if (!canSeeGuardRates(req)) {
+        for (const row of guards) {
+          if (row.profile) { (row.profile as any).rate = undefined; (row.profile as any).transportAllowance = undefined; }
+          for (const assignment of row.currentAssignments) hideAssignmentRates(assignment);
+        }
+      }
       res.json({ success: true, data: guards });
     } catch (error) { next(error); }
   }
@@ -63,6 +77,10 @@ export class GuardController {
   static async getGuardDetail(req: Request, res: Response, next: NextFunction) {
     try {
       const detail = await GuardService.getGuardDetail(req.params.employeeId);
+      if (!canSeeGuardRates(req) && detail) {
+        if (detail.profile) { (detail.profile as any).rate = undefined; (detail.profile as any).transportAllowance = undefined; }
+        detail.assignments.forEach(hideAssignmentRates);
+      }
       res.json({ success: true, data: detail });
     } catch (error) { next(error); }
   }

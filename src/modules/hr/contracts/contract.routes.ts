@@ -7,6 +7,8 @@ import { PERMISSIONS } from '../../../types';
 const router = Router();
 router.use(authenticate);
 
+router.get('/overview', authorize(PERMISSIONS.CONTRACT_READ), ContractController.getOverview);
+router.get('/export', authorize(PERMISSIONS.CONTRACT_READ), ContractController.exportCsv);
 router.get('/', authorize(PERMISSIONS.CONTRACT_READ), ContractController.getAll);
 router.get('/employee/:employeeId', authorize(PERMISSIONS.CONTRACT_READ), ContractController.getByEmployee);
 router.get('/employee/:employeeId/salary-history', authorize(PERMISSIONS.CONTRACT_READ), ContractController.getSalaryHistory);

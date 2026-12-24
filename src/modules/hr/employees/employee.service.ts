@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { Employee, IEmployee } from '../../../models/Employee';
 import { ApiError } from '../../../common/ApiError';
 import { EmployeeCategory, EmployeeStatus } from '../../../types';
@@ -13,13 +14,36 @@ import { DuplicateService, normalizePhone } from './duplicate.service';
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export class EmployeeService {
-  static async getAll(query: { page?: number; limit?: number; category?: EmployeeCategory; status?: EmployeeStatus; search?: string }) {
+  static async getAll(query: {
+    page?: number; limit?: number; category?: EmployeeCategory; status?: EmployeeStatus; search?: string;
+    department?: string; position?: string; joinedFrom?: string; joinedTo?: string;
+    contractStatus?: string; guarantorStatus?: string; companyId?: string; siteId?: string;
+    sortBy?: string; sortOrder?: string;
+  }) {
     const { page = 1, limit = 20, category, status, search } = query;
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 1000) {
+      throw ApiError.badRequest('Page must be at least 1 and limit must be between 1 and 1000.');
+    }
+    if (search && search.length > 100) throw ApiError.badRequest('Search must be 100 characters or fewer.');
+    const validDate = (value?: string) => !value || (/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T00:00:00.000Z`).getTime()) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value);
+    if (!validDate(query.joinedFrom) || !validDate(query.joinedTo)) throw ApiError.badRequest('Hire dates must use valid YYYY-MM-DD dates.');
+    if (query.joinedFrom && query.joinedTo && query.joinedFrom > query.joinedTo) throw ApiError.badRequest('Hire date start must be on or before hire date end.');
+    if (query.contractStatus && !['ACTIVE', 'EXPIRED', 'TERMINATED', 'NONE'].includes(query.contractStatus)) throw ApiError.badRequest('Select a valid contract status.');
+    if (query.guarantorStatus && !['VERIFIED', 'PENDING', 'REJECTED', 'MISSING', 'MISSING_DOCUMENTS'].includes(query.guarantorStatus)) throw ApiError.badRequest('Select a valid guarantor status.');
+    if (query.sortBy && !['employeeCode', 'name', 'createdAt', 'joinDate', 'status'].includes(query.sortBy)) throw ApiError.badRequest('Select a valid employee sort field.');
+    if (query.sortOrder && !['asc', 'desc'].includes(query.sortOrder)) throw ApiError.badRequest('Sort order must be asc or desc.');
+    for (const id of [query.companyId, query.siteId]) if (id && !/^[0-9a-fA-F]{24}$/.test(id)) throw ApiError.badRequest('Select a valid company or site.');
     const skip = (page - 1) * limit;
 
     const filter: any = {};
+    if (category && !Object.values(EmployeeCategory).includes(category)) throw ApiError.badRequest('Select a valid employee category.');
+    if (status && !Object.values(EmployeeStatus).includes(status)) throw ApiError.badRequest('Select a valid employee status.');
     if (category) filter.category = category;
     if (status) filter.status = status;
+    if (query.department) filter.department = new RegExp(escapeRegex(query.department), 'i');
+    if (query.position) filter.position = new RegExp(escapeRegex(query.position), 'i');
+    if (query.companyId) filter.companyId = new mongoose.Types.ObjectId(query.companyId);
+    if (query.siteId) filter.homeSiteId = new mongoose.Types.ObjectId(query.siteId);
     if (search && search.trim()) {
       const term = search.trim();
       const rx = new RegExp(escapeRegex(term), 'i');
@@ -30,6 +54,7 @@ export class EmployeeService {
         { lastName: rx },
         { employeeCode: rx },
         { email: rx },
+        { phone: rx },
       ];
       if (phoneDigits) {
         or.push({ $expr: { $regexMatch: { input: { $ifNull: ['$phone', ''] }, regex: phoneDigits } } });
@@ -42,6 +67,18 @@ export class EmployeeService {
     // active contract exists yet.
     // Guarantor counts and the active-contract flag are joined in one pass so
     // list pages do not call the API once per employee.
+    const direction: 1 | -1 = query.sortOrder === 'desc' ? -1 : 1;
+    const sortFields: Record<string, Record<string, 1 | -1>> = {
+      employeeCode: { employeeCode: 1 },
+      name: { firstName: 1, lastName: 1 },
+      createdAt: { createdAt: 1 },
+      joinDate: { joinDate: 1 },
+      status: { status: 1 },
+    };
+    const sort: Record<string, 1 | -1> = query.sortBy
+      ? Object.fromEntries(Object.entries(sortFields[query.sortBy]).map(([key]) => [key, direction]))
+      : { createdAt: -1 };
+
     const [agg] = await Employee.aggregate<any>([
       { $match: filter },
       {
@@ -67,6 +104,9 @@ export class EmployeeService {
                 _id: null,
                 count: { $sum: 1 },
                 verified: { $sum: { $cond: [{ $eq: ['$verificationStatus', 'VERIFIED'] }, 1, 0] } },
+                pending: { $sum: { $cond: [{ $eq: ['$verificationStatus', 'PENDING'] }, 1, 0] } },
+                rejected: { $sum: { $cond: [{ $eq: ['$verificationStatus', 'REJECTED'] }, 1, 0] } },
+                missingDocuments: { $sum: { $cond: [{ $eq: [{ $size: { $ifNull: ['$documents', []] } }, 0] }, 1, 0] } },
               },
             },
           ],
@@ -78,16 +118,41 @@ export class EmployeeService {
           joinDate: { $ifNull: [{ $arrayElemAt: ['$contract.contractStartDate', 0] }, '$hireDate'] },
           guarantorCount: { $ifNull: [{ $arrayElemAt: ['$guarantorAgg.count', 0] }, 0] },
           verifiedGuarantorCount: { $ifNull: [{ $arrayElemAt: ['$guarantorAgg.verified', 0] }, 0] },
+          pendingGuarantorCount: { $ifNull: [{ $arrayElemAt: ['$guarantorAgg.pending', 0] }, 0] },
+          rejectedGuarantorCount: { $ifNull: [{ $arrayElemAt: ['$guarantorAgg.rejected', 0] }, 0] },
+          guarantorsMissingDocuments: { $ifNull: [{ $arrayElemAt: ['$guarantorAgg.missingDocuments', 0] }, 0] },
           hasVerifiedGuarantor: {
             $gt: [{ $ifNull: [{ $arrayElemAt: ['$guarantorAgg.verified', 0] }, 0] }, 0],
           },
           hasActiveContract: { $gt: [{ $size: '$contract' }, 0] },
         },
       },
-      { $project: { contract: 0, guarantorAgg: 0 } },
+      ...(query.contractStatus ? [{
+        $lookup: {
+          from: 'contracts',
+          let: { eid: '$_id' },
+          pipeline: [
+            { $match: { $expr: { $eq: ['$employeeId', '$$eid'] }, ...(query.contractStatus === 'NONE' ? {} : { status: query.contractStatus }) } },
+            { $limit: 1 },
+          ],
+          as: 'contractStatusMatch',
+        },
+      }, { $match: query.contractStatus === 'NONE' ? { contractStatusMatch: { $eq: [] } } : { 'contractStatusMatch.0': { $exists: true } } }] : []),
+      ...(query.guarantorStatus === 'VERIFIED' ? [{ $match: { verifiedGuarantorCount: { $gt: 0 } } }] : []),
+      ...(query.guarantorStatus === 'PENDING' ? [{ $match: { pendingGuarantorCount: { $gt: 0 } } }] : []),
+      ...(query.guarantorStatus === 'REJECTED' ? [{ $match: { rejectedGuarantorCount: { $gt: 0 } } }] : []),
+      ...(query.guarantorStatus === 'MISSING' ? [{ $match: { guarantorCount: 0 } }] : []),
+      ...(query.guarantorStatus === 'MISSING_DOCUMENTS' ? [{ $match: { guarantorsMissingDocuments: { $gt: 0 } } }] : []),
+      ...(query.joinedFrom || query.joinedTo ? [{
+        $match: { joinDate: {
+          ...(query.joinedFrom ? { $gte: new Date(`${query.joinedFrom}T00:00:00.000Z`) } : {}),
+          ...(query.joinedTo ? { $lte: new Date(`${query.joinedTo}T23:59:59.999Z`) } : {}),
+        } },
+      }] : []),
+      { $project: { contract: 0, guarantorAgg: 0, contractStatusMatch: 0, salary: 0, transportAllowance: 0, bankName: 0, bankBranch: 0, accountNumber: 0, documents: 0 } },
       {
         $facet: {
-          data: [{ $sort: { createdAt: -1 } }, { $skip: skip }, { $limit: limit }],
+          data: [{ $sort: sort }, { $skip: skip }, { $limit: limit }],
           total: [{ $count: 'count' }],
         },
       },

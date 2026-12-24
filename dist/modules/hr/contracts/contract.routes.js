@@ -7,6 +7,8 @@ const rbac_1 = require("../../../middleware/rbac");
 const types_1 = require("../../../types");
 const router = (0, express_1.Router)();
 router.use(auth_1.authenticate);
+router.get('/overview', (0, rbac_1.authorize)(types_1.PERMISSIONS.CONTRACT_READ), contract_controller_1.ContractController.getOverview);
+router.get('/export', (0, rbac_1.authorize)(types_1.PERMISSIONS.CONTRACT_READ), contract_controller_1.ContractController.exportCsv);
 router.get('/', (0, rbac_1.authorize)(types_1.PERMISSIONS.CONTRACT_READ), contract_controller_1.ContractController.getAll);
 router.get('/employee/:employeeId', (0, rbac_1.authorize)(types_1.PERMISSIONS.CONTRACT_READ), contract_controller_1.ContractController.getByEmployee);
 router.get('/employee/:employeeId/salary-history', (0, rbac_1.authorize)(types_1.PERMISSIONS.CONTRACT_READ), contract_controller_1.ContractController.getSalaryHistory);

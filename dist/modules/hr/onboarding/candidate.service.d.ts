@@ -2,6 +2,9 @@ import { ICandidate } from '../../../models/Candidate';
 export declare class CandidateService {
     static getAll(query: {
         stage?: string;
+        search?: string;
+        appliedFrom?: string;
+        appliedTo?: string;
         page?: number;
         limit?: number;
     }): Promise<{

@@ -7,9 +7,12 @@ class CandidateController {
         try {
             const { stage, page, limit } = req.query;
             const result = await candidate_service_1.CandidateService.getAll({
-                stage: stage,
-                page: parseInt(page) || 1,
-                limit: parseInt(limit) || 50,
+                stage: typeof stage === 'string' ? stage : undefined,
+                search: typeof req.query.search === 'string' ? req.query.search : undefined,
+                appliedFrom: typeof req.query.appliedFrom === 'string' ? req.query.appliedFrom : undefined,
+                appliedTo: typeof req.query.appliedTo === 'string' ? req.query.appliedTo : undefined,
+                page: parseInt(page, 10) || 1,
+                limit: parseInt(limit, 10) || 50,
             });
             res.json({ success: true, ...result });
         }

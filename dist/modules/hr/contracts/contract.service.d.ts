@@ -12,16 +12,64 @@ export declare class ContractService {
         limit?: number;
         status?: string;
         search?: string;
+        contractType?: string;
+        category?: string;
+        employeeStatus?: string;
+        department?: string;
+        position?: string;
+        startFrom?: string;
+        startTo?: string;
+        endFrom?: string;
+        endTo?: string;
+        expiryWindow?: number;
+        pensionEnrolled?: boolean;
+        minSalary?: number;
+        maxSalary?: number;
+        incomplete?: boolean;
     }): Promise<{
-        data: (import("mongoose").Document<unknown, {}, IContract, {}, {}> & IContract & Required<{
-            _id: import("mongoose").Types.ObjectId;
-        }> & {
-            __v: number;
-        })[];
+        data: any;
         pagination: {
             page: number;
             limit: number;
-            total: number;
+            total: any;
+            totalPages: number;
+        };
+    }>;
+    static getOverview(query: {
+        page?: number;
+        limit?: number;
+        status?: string;
+        noContract?: boolean;
+        contractType?: string;
+        category?: string;
+        employeeStatus?: string;
+        department?: string;
+        position?: string;
+        search?: string;
+        startFrom?: string;
+        startTo?: string;
+        endFrom?: string;
+        endTo?: string;
+        expiryWindow?: number;
+        pensionEnrolled?: boolean;
+        minSalary?: number;
+        maxSalary?: number;
+        incomplete?: boolean;
+        sortBy?: string;
+        sortOrder?: string;
+    }): Promise<{
+        data: any;
+        summary: {
+            total: any;
+            active: any;
+            expired: any;
+            terminated: any;
+            noContract: any;
+        };
+        pagination: {
+            page: number;
+            limit: number;
+            total: any;
             totalPages: number;
         };
     }>;

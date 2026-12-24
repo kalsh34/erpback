@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { IEmployee } from '../../../models/Employee';
 import { EmployeeCategory, EmployeeStatus } from '../../../types';
 export declare class EmployeeService {
@@ -7,6 +8,16 @@ export declare class EmployeeService {
         category?: EmployeeCategory;
         status?: EmployeeStatus;
         search?: string;
+        department?: string;
+        position?: string;
+        joinedFrom?: string;
+        joinedTo?: string;
+        contractStatus?: string;
+        guarantorStatus?: string;
+        companyId?: string;
+        siteId?: string;
+        sortBy?: string;
+        sortOrder?: string;
     }): Promise<{
         data: any;
         pagination: {
@@ -24,18 +35,18 @@ export declare class EmployeeService {
      */
     static getDetail(id: string): Promise<{
         employee: IEmployee;
-        contract: (import("mongoose").Document<unknown, {}, import("../../../models/Contract").IContract, {}, {}> & import("../../../models/Contract").IContract & Required<{
-            _id: import("mongoose").Types.ObjectId;
+        contract: (mongoose.Document<unknown, {}, import("../../../models/Contract").IContract, {}, {}> & import("../../../models/Contract").IContract & Required<{
+            _id: mongoose.Types.ObjectId;
         }> & {
             __v: number;
         }) | null;
-        contractHistory: (import("mongoose").FlattenMaps<import("../../../models/SalaryHistory").ISalaryHistory> & Required<{
-            _id: import("mongoose").Types.ObjectId;
+        contractHistory: (mongoose.FlattenMaps<import("../../../models/SalaryHistory").ISalaryHistory> & Required<{
+            _id: mongoose.Types.ObjectId;
         }> & {
             __v: number;
         })[];
-        guarantors: (import("mongoose").Document<unknown, {}, import("../../../models/Guarantor").IGuarantor, {}, {}> & import("../../../models/Guarantor").IGuarantor & Required<{
-            _id: import("mongoose").Types.ObjectId;
+        guarantors: (mongoose.Document<unknown, {}, import("../../../models/Guarantor").IGuarantor, {}, {}> & import("../../../models/Guarantor").IGuarantor & Required<{
+            _id: mongoose.Types.ObjectId;
         }> & {
             __v: number;
         })[];
@@ -45,8 +56,8 @@ export declare class EmployeeService {
             fileName: string;
             uploadedAt: Date;
         }[];
-        files: (import("mongoose").FlattenMaps<import("../../../core/files/FileAttachment").IFileAttachment> & Required<{
-            _id: import("mongoose").Types.ObjectId;
+        files: (mongoose.FlattenMaps<import("../../../core/files/FileAttachment").IFileAttachment> & Required<{
+            _id: mongoose.Types.ObjectId;
         }> & {
             __v: number;
         })[];

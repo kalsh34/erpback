@@ -17,7 +17,7 @@ export declare class EmployeeController {
     static delete(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void>;
     static getGuards(req: QueryRequest, res: Response, next: NextFunction): Promise<void>;
     static getOfficeStaff(req: QueryRequest, res: Response, next: NextFunction): Promise<void>;
-    static exportCsv(_req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void>;
+    static exportCsv(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void>;
 }
 interface QueryRequest extends Request {
     query: Record<string, string>;
