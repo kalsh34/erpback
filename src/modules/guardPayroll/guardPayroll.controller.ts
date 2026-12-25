@@ -185,14 +185,16 @@ export class GuardPayrollController {
 
   static async recalculateRun(req: Request, res: Response, next: NextFunction) {
     try {
-      res.json({ success: true, data: await GuardPayrollRunService.recalculate(req.params.id, userId(req), auditCtx(req)) });
+      const siteId = (req.body?.siteId || req.query?.siteId) as string | undefined;
+      res.json({ success: true, data: await GuardPayrollRunService.recalculate(req.params.id, userId(req), auditCtx(req), siteId) });
     } catch (error) { next(error); }
   }
 
   /** Delete a wrongly calculated editable run (DRAFT/CALCULATED/RETURNED). */
   static async deleteRun(req: Request, res: Response, next: NextFunction) {
     try {
-      res.json({ success: true, data: await GuardPayrollRunService.deleteRun(req.params.id, userId(req), auditCtx(req), req.body?.reason) });
+      const siteId = (req.body?.siteId || req.query?.siteId) as string | undefined;
+      res.json({ success: true, data: await GuardPayrollRunService.deleteRun(req.params.id, userId(req), auditCtx(req), req.body?.reason, siteId) });
     } catch (error) { next(error); }
   }
 
@@ -232,36 +234,41 @@ export class GuardPayrollController {
   // ── Lifecycle ──────────────────────────────────────────────────────
   static async submitRun(req: Request, res: Response, next: NextFunction) {
     try {
-      res.json({ success: true, data: await GuardPayrollRunService.submit(req.params.id, userId(req), auditCtx(req)) });
+      const siteId = (req.body?.siteId || req.query?.siteId) as string | undefined;
+      res.json({ success: true, data: await GuardPayrollRunService.submit(req.params.id, userId(req), auditCtx(req), siteId) });
     } catch (error) { next(error); }
   }
 
   static async checkRun(req: Request, res: Response, next: NextFunction) {
     try {
-      res.json({ success: true, data: await GuardPayrollRunService.check(req.params.id, userId(req), auditCtx(req)) });
+      const siteId = (req.body?.siteId || req.query?.siteId) as string | undefined;
+      res.json({ success: true, data: await GuardPayrollRunService.check(req.params.id, userId(req), auditCtx(req), siteId) });
     } catch (error) { next(error); }
   }
 
   static async approveRun(req: Request, res: Response, next: NextFunction) {
     try {
-      res.json({ success: true, data: await GuardPayrollRunService.approve(req.params.id, userId(req), auditCtx(req)) });
+      const siteId = (req.body?.siteId || req.query?.siteId) as string | undefined;
+      res.json({ success: true, data: await GuardPayrollRunService.approve(req.params.id, userId(req), auditCtx(req), siteId) });
     } catch (error) { next(error); }
   }
 
   static async returnRun(req: Request, res: Response, next: NextFunction) {
     try {
+      const siteId = (req.body?.siteId || req.query?.siteId) as string | undefined;
       res.json({
         success: true,
-        data: await GuardPayrollRunService.returnForCorrection(req.params.id, req.body?.reason, userId(req), auditCtx(req)),
+        data: await GuardPayrollRunService.returnForCorrection(req.params.id, req.body?.reason, userId(req), auditCtx(req), siteId),
       });
     } catch (error) { next(error); }
   }
 
   static async payRun(req: Request, res: Response, next: NextFunction) {
     try {
+      const siteId = (req.body?.siteId || req.query?.siteId) as string | undefined;
       res.json({
         success: true,
-        data: await GuardPayrollRunService.markPaid(req.params.id, req.body?.paymentRef, userId(req), auditCtx(req)),
+        data: await GuardPayrollRunService.markPaid(req.params.id, req.body?.paymentRef, userId(req), auditCtx(req), siteId),
       });
     } catch (error) { next(error); }
   }
@@ -279,15 +286,15 @@ export class GuardPayrollController {
   /** Banks actually in use for a payroll month (staff + guard combined). */
   static async banksInUse(req: Request, res: Response, next: NextFunction) {
     try {
-      const { periodKey } = req.query;
-      res.json({ success: true, data: await GuardPayrollRunService.listBanksInUse(periodKey as string | undefined) });
+      const { periodKey, siteId } = req.query;
+      res.json({ success: true, data: await GuardPayrollRunService.listBanksInUse(periodKey as string | undefined, siteId as string | undefined) });
     } catch (error) { next(error); }
   }
 
   static async exportBank(req: Request, res: Response, next: NextFunction) {
     try {
-      const { bank } = req.query;
-      const file = await GuardPayrollRunService.exportBankDisbursement(req.params.id, bank as string | undefined);
+      const { bank, siteId } = req.query;
+      const file = await GuardPayrollRunService.exportBankDisbursement(req.params.id, bank as string | undefined, siteId as string | undefined);
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
       res.send(file.csv);
@@ -296,7 +303,7 @@ export class GuardPayrollController {
 
   static async exportTax(req: Request, res: Response, next: NextFunction) {
     try {
-      const file = await GuardPayrollRunService.exportTaxReport(req.params.id, req.query.taxBranch as string | undefined);
+      const file = await GuardPayrollRunService.exportTaxReport(req.params.id, req.query.taxBranch as string | undefined, req.query.siteId as string | undefined);
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
       res.send(file.csv);
@@ -305,7 +312,7 @@ export class GuardPayrollController {
 
   static async exportPension(req: Request, res: Response, next: NextFunction) {
     try {
-      const file = await GuardPayrollRunService.exportPensionReport(req.params.id, req.query.pensionCenter as string | undefined);
+      const file = await GuardPayrollRunService.exportPensionReport(req.params.id, req.query.pensionCenter as string | undefined, req.query.siteId as string | undefined);
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
       res.send(file.csv);

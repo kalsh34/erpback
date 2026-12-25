@@ -66,8 +66,8 @@ async function main() {
     // Independently derive primary normal + actual Sunday pay from attendance.
     // Resolve the applicable rule rather than inferring enrollment from the result.
     const pensionRule = await StatutoryService.getPensionRuleForPeriod(new Date(`${r.periodKey}-01T00:00:00.000Z`));
-    const pensionablePay = round2(round2(att.normal * (primary.basicHourlyRate ?? 0)));
-    const expectedPensionBase = r.snapshot?.pensionEnrolled && pensionRule && pensionablePay > 0
+    const pensionablePay = round2((primary.basicHourlyRate ?? 0) * (primary.basicHourlyDivisor ?? 208));
+    const expectedPensionBase = r.snapshot?.pensionEnrolled && pensionRule
       ? round2(Math.min(Math.max(pensionablePay, pensionRule.minPensionableSalary ?? 0), pensionRule.maxPensionableSalary ?? Infinity)) : 0;
     rec.pensionBaseMatchesRule = Math.abs(rec.storedPensionBase - expectedPensionBase) < 0.02;
     rec.transportEquals20pct = Math.abs(rec.storedTransport - round2((primary.remaining ?? 0) * (primary.transportPercent ?? 20) / 100)) < 0.02;

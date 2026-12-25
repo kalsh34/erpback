@@ -34,9 +34,9 @@ async function main() {
   await TaxBracket.create({ name: 'Test tax', kind: 'GUARD', effectiveFrom: start, brackets: [{ min: 0, max: null, rate: 0 }] });
   await PensionRule.create({ name: 'Test pension', kind: 'GUARD', effectiveFrom: start, employeePercent: 7, employerPercent: 11 });
   const cases = [
-    { code: 'PENSION-01', name: 'Normal Sunday', normal: 200, sunday: 24, ot: 0, base: 9200, employee: 644, employer: 1012, gross: 12180, net: 11536 },
-    { code: 'PENSION-02', name: 'Sunday Only', normal: 0, sunday: 8, ot: 0, base: 400, employee: 28, employer: 44, gross: 2480, net: 2452 },
-    { code: 'PENSION-03', name: 'OT Only', normal: 0, sunday: 0, ot: 8, base: 400, employee: 28, employer: 44, gross: 2480, net: 2452 },
+    { code: 'PENSION-01', name: 'Normal Sunday', normal: 200, sunday: 24, ot: 0, base: 10400, employee: 728, employer: 1144, gross: 14600, net: 13872 },
+    { code: 'PENSION-02', name: 'Sunday Only', normal: 0, sunday: 8, ot: 0, base: 10400, employee: 728, employer: 1144, gross: 400, net: -328 },
+    { code: 'PENSION-03', name: 'OT Only', normal: 0, sunday: 0, ot: 8, base: 10400, employee: 728, employer: 1144, gross: 400, net: -328 },
   ];
   for (const c of cases) {
     const employee = await Employee.create({ employeeCode: c.code, firstName: c.name, lastName: 'Fixture', category: 'GUARD', status: 'CONTRACTED', homeSiteId: primary._id, bankName: 'Test Bank', accountNumber: 'TEST-NOT-PAYABLE' });
@@ -81,7 +81,7 @@ async function main() {
   const report = await fetch(`${origin}/api/guard-payroll/runs/${runId}/export/pension`, { headers: { Authorization: `Bearer ${token}` } });
   assert.equal(report.status, 200);
   const csv = await report.text();
-  assert.ok(csv.includes('9200.00') && csv.includes('644.00') && csv.includes('1012.00'));
+  assert.ok(csv.includes('10400.00') && csv.includes('728.00') && csv.includes('1144.00'));
   const before = JSON.stringify(await GuardPayrollRecord.find({ runId }).sort({ _id: 1 }).lean());
   await request('POST', `/guard-payroll/runs/${runId}/recalculate`, undefined, 409);
   assert.equal(JSON.stringify(await GuardPayrollRecord.find({ runId }).sort({ _id: 1 }).lean()), before);

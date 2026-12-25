@@ -18,13 +18,31 @@ export class GuardPayrollLockService {
     PayrollRecordStatus.PAID,
   ];
 
-  /** Lock state for one attendance period ("YYYY-MM"). */
-  static async getLockInfo(periodKey: string): Promise<{ locked: boolean; runId: string | null; runStatus: PayrollRecordStatus | null }> {
-    const run = await GuardPayrollRun.findOne({ periodKey, status: { $in: this.LOCKING_STATUSES } });
+  /**
+   * Lock state for one attendance period ("YYYY-MM").
+   * When siteId is given, a site workflow's own status decides the lock so an
+   * approved/submitted site does not block calculation of another site. Without
+   * siteId the month-wide lock is returned for attendance pages and legacy runs.
+   */
+  static async getLockInfo(periodKey: string, siteId?: string): Promise<{ locked: boolean; runId: string | null; runStatus: PayrollRecordStatus | null }> {
+    const run = await GuardPayrollRun.findOne({ periodKey });
+    if (!run) return { locked: false, runId: null, runStatus: null };
+    if (siteId && run.siteWorkflows?.length) {
+      const workflow = run.siteWorkflows.find((w) => String(w.siteId) === String(siteId));
+      if (workflow) {
+        return {
+          locked: this.LOCKING_STATUSES.includes(workflow.status),
+          runId: run._id.toString(),
+          runStatus: workflow.status,
+        };
+      }
+      return { locked: false, runId: run._id.toString(), runStatus: null };
+    }
+    const locked = this.LOCKING_STATUSES.includes(run.status);
     return {
-      locked: !!run,
-      runId: run ? run._id.toString() : null,
-      runStatus: run ? run.status : null,
+      locked,
+      runId: run._id.toString(),
+      runStatus: locked ? run.status : null,
     };
   }
 

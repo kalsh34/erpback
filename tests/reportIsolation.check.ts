@@ -273,7 +273,8 @@ async function main() {
   // E. GUARD SELF-SERVICE ISOLATION — /my returns ONLY the linked guard's
   //    row; another guard's code and amounts must be invisible.
   // ════════════════════════════════════════════════════════════════════
-  const guardRun = await GuardPayrollRun.create({ periodKey: '2026-10' } as any);
+  // Fixture is APPROVED because bank/tax/pension exports are gated on approval.
+  const guardRun = await GuardPayrollRun.create({ periodKey: '2026-10', status: 'APPROVED' } as any);
   const dummySiteId = `0000000000000000000000${String(Date.now() % 100).padStart(2, '0')}` as any;
   const guardSeed = (emp: any, code: string, fullName: string, net: number) => ({
     runId: guardRun._id, periodKey: '2026-10', employeeId: emp._id,
