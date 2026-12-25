@@ -312,6 +312,29 @@ const manualIdle = computePrimarySite(
 );
 check('Transport follows attendance (no hours → 0)', manualIdle.transportPaid, 0);
 
+// A MANUAL rate row can also set the site's hour divisor. The monthly basic
+// salary and the pension base use it: 26.50 × 192 = 5,088.
+const manual192 = computeGuardPayroll({
+  primary: {
+    siteId: 'siteA',
+    compensationAmount: 12000,
+    formula: { basicHourlyDivisor: 192 },
+    rateMode: 'MANUAL',
+    rates: { basicHourlyRate: 26.5, otRate: 32 },
+    hours: { normalHours: 200, sundayHours: 24, otHours: 0 },
+  },
+  additionalSites: [],
+  config: CONFIG,
+  pensionEnrolled: true,
+  pension: { employeePercent: 7, employerPercent: 11 },
+  taxBrackets: [],
+  deductions: [],
+});
+check('MANUAL keeps the divisor override on the snapshot', manual192.primary.basicHourlyDivisor, 192);
+check('MANUAL basic salary uses the divisor (26.50 × 192)', manual192.primary.basicSalary, 5088);
+check('MANUAL pension base uses the divisor (26.50 × 192)', manual192.pensionBase, 5088);
+check('MANUAL employee pension (7% of 5088)', manual192.employeePension, 356.16);
+
 // An extra site is still paid hours × that site's OT rate — now the typed one.
 const manualExtra = computeGuardPayroll({
   primary: { siteId: 'siteA', compensationAmount: 12000, hours: { normalHours: 200, sundayHours: 24, otHours: 0 } },

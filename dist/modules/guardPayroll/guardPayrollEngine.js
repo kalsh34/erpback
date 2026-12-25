@@ -29,9 +29,9 @@
  *
  *   Each site is calculated independently, then aggregated.
  *
- * PENSION (user rule 2026-10): primary-site normal pay + actual OT pay.
- * Each uses its own hourly rate; the fixed Sunday structural allocation is NOT
- * added again. Additional-site earnings and transport are excluded.
+ * PENSION: the primary site's scheduled basic salary (normal hourly rate ×
+ * the site's standard normal-hour divisor) is the base, even when fewer hours
+ * were worked. Additional-site earnings and transport are excluded.
  *
  * INCOME TAX (user rule 2026-10): every pay from the primary site (normal +
  * OT) and all additional sites, transport excluded — the
@@ -167,13 +167,16 @@ function computeGuardPayroll(input) {
     const additionalSites = (input.additionalSites || []).map((site) => computeAdditionalSite(site, input.config));
     const additionalTotal = (0, exports.round2)(additionalSites.reduce((sum, s) => sum + s.siteEarnings, 0));
     const grossEarnings = (0, exports.round2)(primary.siteEarnings + additionalTotal);
-    // Pension uses the basic salary of the normal hours actually worked
-    // (basic hourly rate × normal hours). Sunday and OT pay are extra hours at the
-    // site OT rate and are not pensionable. Transport and additional sites are
-    // excluded too.
-    const pensionablePay = (0, exports.round2)(primary.normalPay);
-    const pensionBase = input.pensionEnrolled && input.pension && pensionablePay > 0
-        ? (0, exports.round2)(Math.min(Math.max(pensionablePay, input.pension.minPensionableSalary ?? 0), input.pension.maxPensionableSalary ?? Infinity))
+    // Pension uses the site's scheduled basic salary, not attendance-driven pay:
+    // normal hourly rate × the site's standard normal-hour divisor (usually 208,
+    // or 192 where configured). Sunday/OT pay, transport, and additional-site
+    // earnings are excluded. Zero attendance still produces no pension. Existing
+    // enrollment and statutory limits still apply.
+    const hasAttendance = primary.normalHours + primary.sundayHours + primary.otHours
+        + additionalSites.reduce((n, s) => n + s.normalHours + s.sundayHours + s.otHours, 0) > 0;
+    const scheduledPensionablePay = (0, exports.round2)(primary.basicSalary);
+    const pensionBase = input.pensionEnrolled && input.pension && hasAttendance && scheduledPensionablePay > 0
+        ? (0, exports.round2)(Math.min(Math.max(scheduledPensionablePay, input.pension.minPensionableSalary ?? 0), input.pension.maxPensionableSalary ?? Infinity))
         : 0;
     let employeePension = 0;
     let employerPension = 0;

@@ -11,6 +11,49 @@ import { PayrollRecordStatus } from '../types';
  * Locking rule: while the run is SUBMITTED or beyond, guard attendance for
  * that periodKey is locked — see GuardPayrollLockService.
  */
+export interface IGuardPayrollProblem {
+    employeeId: mongoose.Types.ObjectId;
+    employeeCode?: string;
+    guardName?: string;
+    code: string;
+    message: string;
+    level?: 'BLOCKER' | 'WARNING';
+}
+export interface IGuardPayrollReturn {
+    reason: string;
+    returnedBy: mongoose.Types.ObjectId;
+    returnedAt: Date;
+}
+/** One site's independent calculation and approval lifecycle inside the monthly run container. */
+export interface IGuardPayrollSiteWorkflow {
+    _id?: mongoose.Types.ObjectId;
+    siteId: mongoose.Types.ObjectId;
+    siteName: string;
+    status: PayrollRecordStatus;
+    calculatedBy?: mongoose.Types.ObjectId;
+    calculatedAt?: Date;
+    inputFingerprint?: string;
+    submittedBy?: mongoose.Types.ObjectId;
+    submittedAt?: Date;
+    checkedBy?: mongoose.Types.ObjectId;
+    checkedAt?: Date;
+    approvedBy?: mongoose.Types.ObjectId;
+    approvedAt?: Date;
+    paidBy?: mongoose.Types.ObjectId;
+    paidAt?: Date;
+    paymentRef?: string;
+    problems: IGuardPayrollProblem[];
+    returnHistory: IGuardPayrollReturn[];
+    totals: {
+        guards: number;
+        grossEarnings: number;
+        employeePension: number;
+        employerPension: number;
+        incomeTax: number;
+        totalDeductions: number;
+        netPay: number;
+    };
+}
 export interface IGuardPayrollRun extends Document {
     periodKey: string;
     status: PayrollRecordStatus;
@@ -24,6 +67,8 @@ export interface IGuardPayrollRun extends Document {
     scopeSiteName?: string;
     /** How the last calculation treated existing records: replace (full) or add-only (remaining). */
     lastCalcMode?: 'full' | 'remaining';
+    /** Independent per-site workflows; empty means a legacy whole-period run. */
+    siteWorkflows: IGuardPayrollSiteWorkflow[];
     submittedBy?: mongoose.Types.ObjectId;
     submittedAt?: Date;
     checkedBy?: mongoose.Types.ObjectId;
@@ -35,20 +80,9 @@ export interface IGuardPayrollRun extends Document {
     paymentRef?: string;
     /** Guards that could not be calculated, with the reason (e.g. no primary site).
      *  WARNING entries were calculated anyway (e.g. no contract, pension not applied). */
-    problems: {
-        employeeId: mongoose.Types.ObjectId;
-        employeeCode?: string;
-        guardName?: string;
-        code: string;
-        message: string;
-        level?: 'BLOCKER' | 'WARNING';
-    }[];
+    problems: IGuardPayrollProblem[];
     /** Audit trail of RETURN-for-correction actions. */
-    returnHistory: {
-        reason: string;
-        returnedBy: mongoose.Types.ObjectId;
-        returnedAt: Date;
-    }[];
+    returnHistory: IGuardPayrollReturn[];
     totals: {
         guards: number;
         grossEarnings: number;

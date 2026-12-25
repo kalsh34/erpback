@@ -23,16 +23,8 @@ export declare class GuardPayrollRunService {
      * Create or recalculate the run for a month using batch queries and bulk insert.
      */
     static calculate(periodKey: string, userId: string, auditCtx?: AuditCtx, opts?: CalculateOptions): Promise<{
-        run: mongoose.Document<unknown, {}, IGuardPayrollRun, {}, {}> & IGuardPayrollRun & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        };
-        records: (mongoose.Document<unknown, {}, import("../../models/GuardPayrollRecord").IGuardPayrollRecord, {}, {}> & import("../../models/GuardPayrollRecord").IGuardPayrollRecord & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        })[];
+        run: any;
+        records: any[];
         attendance: {
             periodKey: string;
             daysInMonth: number;
@@ -112,16 +104,19 @@ export declare class GuardPayrollRunService {
             missing: number;
             partial: boolean;
         };
-        skipped: {
-            employeeId: mongoose.Types.ObjectId;
-            employeeCode?: string;
-            guardName?: string;
-            code: string;
-            message: string;
-            level?: "BLOCKER" | "WARNING";
+        skipped: any;
+        availableSites: {
+            siteId: string;
+            siteName: string;
         }[];
     }>;
     private static calculateTransactional;
+    /** One status for the monthly run container while each site keeps its own workflow status. */
+    private static summarizeSiteStatus;
+    /** Convert a legacy editable whole-period run into per-site workflows, without touching records. */
+    private static initializeSiteWorkflows;
+    /** Find one site workflow, converting an editable legacy run if necessary. */
+    private static resolveSiteWorkflow;
     /** Stable digest of authoritative inputs; an editable calculation may become stale. */
     private static inputFingerprint;
     /** Read-only period preflight, using the same canonical site-hours and effective rates as calculation. */
@@ -185,18 +180,10 @@ export declare class GuardPayrollRunService {
             }[];
         }[];
     }>;
-    /** Status-guarded recalculation of an existing run by its id (keeps the run's site scope). */
-    static recalculate(runId: string, userId: string, auditCtx?: AuditCtx): Promise<{
-        run: mongoose.Document<unknown, {}, IGuardPayrollRun, {}, {}> & IGuardPayrollRun & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        };
-        records: (mongoose.Document<unknown, {}, import("../../models/GuardPayrollRecord").IGuardPayrollRecord, {}, {}> & import("../../models/GuardPayrollRecord").IGuardPayrollRecord & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        })[];
+    /** Status-guarded recalculation of one site workflow, or a legacy whole-period run. */
+    static recalculate(runId: string, userId: string, auditCtx?: AuditCtx, siteId?: string | null): Promise<{
+        run: any;
+        records: any[];
         attendance: {
             periodKey: string;
             daysInMonth: number;
@@ -276,13 +263,10 @@ export declare class GuardPayrollRunService {
             missing: number;
             partial: boolean;
         };
-        skipped: {
-            employeeId: mongoose.Types.ObjectId;
-            employeeCode?: string;
-            guardName?: string;
-            code: string;
-            message: string;
-            level?: "BLOCKER" | "WARNING";
+        skipped: any;
+        availableSites: {
+            siteId: string;
+            siteName: string;
         }[];
     }>;
     static listRuns(filters?: {
@@ -294,16 +278,8 @@ export declare class GuardPayrollRunService {
         __v: number;
     })[]>;
     static getRun(runId: string, siteId?: string): Promise<{
-        run: mongoose.Document<unknown, {}, IGuardPayrollRun, {}, {}> & IGuardPayrollRun & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        };
-        records: (mongoose.Document<unknown, {}, import("../../models/GuardPayrollRecord").IGuardPayrollRecord, {}, {}> & import("../../models/GuardPayrollRecord").IGuardPayrollRecord & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        })[];
+        run: any;
+        records: any[];
         attendance: {
             periodKey: string;
             daysInMonth: number;
@@ -383,19 +359,17 @@ export declare class GuardPayrollRunService {
             missing: number;
             partial: boolean;
         };
-        skipped: {
-            employeeId: mongoose.Types.ObjectId;
-            employeeCode?: string;
-            guardName?: string;
-            code: string;
-            message: string;
-            level?: "BLOCKER" | "WARNING";
+        skipped: any;
+        availableSites: {
+            siteId: string;
+            siteName: string;
         }[];
     }>;
+    /** Older snapshots saved only first + last name; show all current name parts without changing saved payroll documents. */
+    private static recordsWithCurrentFullNames;
     /**
      * Partial-run census for the run detail view: how many guards belong to the
-     * run's site scope, how many of them are calculated, skipped, and simply not
-     * included yet ("Calculate remaining" candidates). Read-only.
+     * run or site scope, how many are calculated, how many are missing. Read-only.
      */
     private static computePartial;
     static getRecord(recordId: string): Promise<mongoose.Document<unknown, {}, import("../../models/GuardPayrollRecord").IGuardPayrollRecord, {}, {}> & import("../../models/GuardPayrollRecord").IGuardPayrollRecord & Required<{
@@ -419,23 +393,15 @@ export declare class GuardPayrollRunService {
     private static assertStatus;
     /**
      * Re-check the run's status AFTER any async work at the exact moment of the
-     * state-changing save. Closes the race where a run gets SUBMITTED/CHECKED/
-     * APPROVED/PAID between the initial load and this save (two concurrent
-     * lifecycle calls, or a parallel recalculate).
+     * state-changing save.
      */
     private static assertStatusAtSave;
+    /** Re-check one site workflow's status at save time (standalone + race guard). */
+    private static assertWorkflowStatusAtSave;
     /** CALCULATED → SUBMITTED. Locks attendance for the month. */
-    static submit(runId: string, userId: string, auditCtx?: AuditCtx): Promise<{
-        run: mongoose.Document<unknown, {}, IGuardPayrollRun, {}, {}> & IGuardPayrollRun & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        };
-        records: (mongoose.Document<unknown, {}, import("../../models/GuardPayrollRecord").IGuardPayrollRecord, {}, {}> & import("../../models/GuardPayrollRecord").IGuardPayrollRecord & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        })[];
+    static submit(runId: string, userId: string, auditCtx?: AuditCtx, siteId?: string | null): Promise<{
+        run: any;
+        records: any[];
         attendance: {
             periodKey: string;
             daysInMonth: number;
@@ -515,28 +481,17 @@ export declare class GuardPayrollRunService {
             missing: number;
             partial: boolean;
         };
-        skipped: {
-            employeeId: mongoose.Types.ObjectId;
-            employeeCode?: string;
-            guardName?: string;
-            code: string;
-            message: string;
-            level?: "BLOCKER" | "WARNING";
+        skipped: any;
+        availableSites: {
+            siteId: string;
+            siteName: string;
         }[];
     }>;
     private static submitTransactional;
     /** SUBMITTED → CHECKED. */
-    static check(runId: string, userId: string, auditCtx?: AuditCtx): Promise<{
-        run: mongoose.Document<unknown, {}, IGuardPayrollRun, {}, {}> & IGuardPayrollRun & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        };
-        records: (mongoose.Document<unknown, {}, import("../../models/GuardPayrollRecord").IGuardPayrollRecord, {}, {}> & import("../../models/GuardPayrollRecord").IGuardPayrollRecord & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        })[];
+    static check(runId: string, userId: string, auditCtx?: AuditCtx, siteId?: string | null): Promise<{
+        run: any;
+        records: any[];
         attendance: {
             periodKey: string;
             daysInMonth: number;
@@ -616,28 +571,17 @@ export declare class GuardPayrollRunService {
             missing: number;
             partial: boolean;
         };
-        skipped: {
-            employeeId: mongoose.Types.ObjectId;
-            employeeCode?: string;
-            guardName?: string;
-            code: string;
-            message: string;
-            level?: "BLOCKER" | "WARNING";
+        skipped: any;
+        availableSites: {
+            siteId: string;
+            siteName: string;
         }[];
     }>;
     private static checkTransactional;
     /** CHECKED → APPROVED. Settles loan/advance balances for the deductions taken. */
-    static approve(runId: string, userId: string, auditCtx?: AuditCtx): Promise<{
-        run: mongoose.Document<unknown, {}, IGuardPayrollRun, {}, {}> & IGuardPayrollRun & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        };
-        records: (mongoose.Document<unknown, {}, import("../../models/GuardPayrollRecord").IGuardPayrollRecord, {}, {}> & import("../../models/GuardPayrollRecord").IGuardPayrollRecord & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        })[];
+    static approve(runId: string, userId: string, auditCtx?: AuditCtx, siteId?: string | null): Promise<{
+        run: any;
+        records: any[];
         attendance: {
             periodKey: string;
             daysInMonth: number;
@@ -717,13 +661,10 @@ export declare class GuardPayrollRunService {
             missing: number;
             partial: boolean;
         };
-        skipped: {
-            employeeId: mongoose.Types.ObjectId;
-            employeeCode?: string;
-            guardName?: string;
-            code: string;
-            message: string;
-            level?: "BLOCKER" | "WARNING";
+        skipped: any;
+        availableSites: {
+            siteId: string;
+            siteName: string;
         }[];
     }>;
     private static approveTransactional;
@@ -731,17 +672,9 @@ export declare class GuardPayrollRunService {
      * SUBMITTED / CHECKED / APPROVED → RETURNED.
      * If returned after approval, loan settlements are safely rolled back to prevent double deduction.
      */
-    static returnForCorrection(runId: string, reason: string, userId: string, auditCtx?: AuditCtx): Promise<{
-        run: mongoose.Document<unknown, {}, IGuardPayrollRun, {}, {}> & IGuardPayrollRun & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        };
-        records: (mongoose.Document<unknown, {}, import("../../models/GuardPayrollRecord").IGuardPayrollRecord, {}, {}> & import("../../models/GuardPayrollRecord").IGuardPayrollRecord & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        })[];
+    static returnForCorrection(runId: string, reason: string, userId: string, auditCtx?: AuditCtx, siteId?: string | null): Promise<{
+        run: any;
+        records: any[];
         attendance: {
             periodKey: string;
             daysInMonth: number;
@@ -821,42 +754,35 @@ export declare class GuardPayrollRunService {
             missing: number;
             partial: boolean;
         };
-        skipped: {
-            employeeId: mongoose.Types.ObjectId;
-            employeeCode?: string;
-            guardName?: string;
-            code: string;
-            message: string;
-            level?: "BLOCKER" | "WARNING";
+        skipped: any;
+        availableSites: {
+            siteId: string;
+            siteName: string;
         }[];
     }>;
     private static returnTransactional;
     /**
-     * Delete a wrongly made calculation. Only an editable run (DRAFT, CALCULATED,
-     * RETURNED) may be deleted: the guard records and the run go together, and the
-     * deletion is written to the audit log with the period, status and totals.
-     * A submitted, approved or paid run must be RETURNED first, so money that is
-     * already in the approval cycle or already paid is never erased.
+     * Delete a wrongly made calculation. Only an editable run/site workflow may
+     * be deleted. Deleting one site never removes another site's records or workflow.
      */
-    static deleteRun(runId: string, userId: string, auditCtx?: AuditCtx, reason?: string): Promise<{
+    static deleteRun(runId: string, userId: string, auditCtx?: AuditCtx, reason?: string, siteId?: string | null): Promise<{
         deleted: boolean;
         periodKey: string;
         status: PayrollRecordStatus;
         records: number;
+        siteId: string;
+    } | {
+        deleted: boolean;
+        periodKey: string;
+        status: PayrollRecordStatus;
+        records: number;
+        siteId?: undefined;
     }>;
     private static deleteRunTransactional;
-    /** APPROVED → PAID. Final — the run is never re-opened after payment. */
-    static markPaid(runId: string, paymentRef: string | undefined, userId: string, auditCtx?: AuditCtx): Promise<{
-        run: mongoose.Document<unknown, {}, IGuardPayrollRun, {}, {}> & IGuardPayrollRun & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        };
-        records: (mongoose.Document<unknown, {}, import("../../models/GuardPayrollRecord").IGuardPayrollRecord, {}, {}> & import("../../models/GuardPayrollRecord").IGuardPayrollRecord & Required<{
-            _id: mongoose.Types.ObjectId;
-        }> & {
-            __v: number;
-        })[];
+    /** APPROVED → PAID. Final — the run/site is never re-opened after payment. */
+    static markPaid(runId: string, paymentRef: string | undefined, userId: string, auditCtx?: AuditCtx, siteId?: string | null): Promise<{
+        run: any;
+        records: any[];
         attendance: {
             periodKey: string;
             daysInMonth: number;
@@ -936,44 +862,36 @@ export declare class GuardPayrollRunService {
             missing: number;
             partial: boolean;
         };
-        skipped: {
-            employeeId: mongoose.Types.ObjectId;
-            employeeCode?: string;
-            guardName?: string;
-            code: string;
-            message: string;
-            level?: "BLOCKER" | "WARNING";
+        skipped: any;
+        availableSites: {
+            siteId: string;
+            siteName: string;
         }[];
     }>;
-    /**
-     * Every bank present in a combined staff + guard payroll month (deduped
-     * from bank snapshots across StaffPayrollRecord + GuardPayrollRecord),
-     * used to populate the export-menu bank list.
-     */
-    static listBanksInUse(periodKey?: string): Promise<{
+    private static markPaidSiteTransactional;
+    /** Banks actually used by this month's guard snapshots (optionally one primary site). */
+    static listBanksInUse(periodKey?: string, siteId?: string): Promise<{
         bank: string;
         count: number;
     }[]>;
-    /** Export bank disbursement batch CSV (CBE / Awash / Dashen / All). */
-    static exportBankDisbursement(runId: string, bankFilter?: string): Promise<{
+    /**
+     * Resolve the approved site/run scope for an export. A site export requires
+     * that site's own workflow to be APPROVED or PAID. A whole-run export of a
+     * site-workflow month requires every included site to be APPROVED or PAID.
+     */
+    private static exportContext;
+    /** Export bank disbursement batch CSV for an approved run/site. */
+    static exportBankDisbursement(runId: string, bankFilter?: string, siteId?: string): Promise<{
         filename: string;
         csv: string;
     }>;
-    /**
-     * Statutory income tax schedule export — filtered by tax branch.
-     * Guards declare under the private-organization schedule (branch 'GUARD');
-     * office staff under the staff schedule ('STAFF').
-     */
-    static exportTaxReport(runId: string, taxBranch?: string): Promise<{
+    /** Statutory income tax schedule export — approved run/site, optional tax center filter. */
+    static exportTaxReport(runId: string, taxBranch?: string, siteId?: string): Promise<{
         filename: string;
         csv: string;
     }>;
-    /**
-     * Statutory pension schedule export — filtered by pension center.
-     * Centers mirror the tax branch split: private-organization guards remit
-     * via POESSA (Private Org), staff via their own scheme.
-     */
-    static exportPensionReport(runId: string, pensionCenter?: string): Promise<{
+    /** Statutory pension schedule export — approved run/site, optional pension center filter. */
+    static exportPensionReport(runId: string, pensionCenter?: string, siteId?: string): Promise<{
         filename: string;
         csv: string;
     }>;

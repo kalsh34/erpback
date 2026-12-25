@@ -8,8 +8,13 @@ import { PayrollRecordStatus } from '../../types';
  */
 export declare class GuardPayrollLockService {
     static LOCKING_STATUSES: PayrollRecordStatus[];
-    /** Lock state for one attendance period ("YYYY-MM"). */
-    static getLockInfo(periodKey: string): Promise<{
+    /**
+     * Lock state for one attendance period ("YYYY-MM").
+     * When siteId is given, a site workflow's own status decides the lock so an
+     * approved/submitted site does not block calculation of another site. Without
+     * siteId the month-wide lock is returned for attendance pages and legacy runs.
+     */
+    static getLockInfo(periodKey: string, siteId?: string): Promise<{
         locked: boolean;
         runId: string | null;
         runStatus: PayrollRecordStatus | null;

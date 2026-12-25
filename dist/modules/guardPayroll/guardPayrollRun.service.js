@@ -12,7 +12,6 @@ const assignmentTimeline_1 = require("./assignmentTimeline");
 const payrollTransaction_1 = require("./payrollTransaction");
 const GuardPayrollRun_1 = require("../../models/GuardPayrollRun");
 const GuardPayrollRecord_1 = require("../../models/GuardPayrollRecord");
-const StaffPayrollRecord_1 = require("../../models/StaffPayrollRecord");
 const Employee_1 = require("../../models/Employee");
 const Contract_1 = require("../../models/Contract");
 const PrimarySiteAssignment_1 = require("../../models/PrimarySiteAssignment");
@@ -28,7 +27,38 @@ const ApiError_1 = require("../../common/ApiError");
 const AuditService_1 = require("../../core/audit/AuditService");
 const types_1 = require("../../types");
 const EDITABLE_STATUSES = [types_1.PayrollRecordStatus.DRAFT, types_1.PayrollRecordStatus.CALCULATED, types_1.PayrollRecordStatus.RETURNED];
+const APPROVED_EXPORT_STATUSES = [types_1.PayrollRecordStatus.APPROVED, types_1.PayrollRecordStatus.PAID];
 const ZERO_HOURS = { normalHours: 0, sundayHours: 0, otHours: 0 };
+const emptyTotals = () => ({
+    guards: 0, grossEarnings: 0, employeePension: 0, employerPension: 0,
+    incomeTax: 0, totalDeductions: 0, netPay: 0,
+});
+const STATUS_RANK = {
+    DRAFT: 0,
+    RETURNED: 1,
+    CALCULATED: 2,
+    SUBMITTED: 3,
+    CHECKED: 4,
+    APPROVED: 5,
+    PAYMENT_PROCESSING: 6,
+    PAID: 7,
+    CANCELLED: 8,
+};
+const siteIdOf = (value) => {
+    if (!value)
+        return '';
+    const raw = value._id ? value._id : value;
+    return String(raw);
+};
+const workflowTotals = (records) => ({
+    guards: records.length,
+    grossEarnings: (0, guardPayrollEngine_1.round2)(records.reduce((s, r) => s + (r.grossEarnings || 0), 0)),
+    employeePension: (0, guardPayrollEngine_1.round2)(records.reduce((s, r) => s + (r.employeePension || 0), 0)),
+    employerPension: (0, guardPayrollEngine_1.round2)(records.reduce((s, r) => s + (r.employerPension || 0), 0)),
+    incomeTax: (0, guardPayrollEngine_1.round2)(records.reduce((s, r) => s + (r.incomeTax || 0), 0)),
+    totalDeductions: (0, guardPayrollEngine_1.round2)(records.reduce((s, r) => s + (r.totalDeductions || 0), 0)),
+    netPay: (0, guardPayrollEngine_1.round2)(records.reduce((s, r) => s + (r.netPay || 0), 0)),
+});
 function monthWindow(periodKey) {
     if (!/^\d{4}-\d{2}$/.test(periodKey))
         throw ApiError_1.ApiError.badRequest('periodKey must be in YYYY-MM format');
@@ -59,7 +89,25 @@ class GuardPayrollRunService {
     }
     static async calculateTransactional(periodKey, userId, auditCtx, opts) {
         const { year, month, start, end } = monthWindow(periodKey);
-        const EDITABLE = () => run && EDITABLE_STATUSES.includes(run.status);
+        // Scope is resolved before touching the run so a single-site calculation can
+        // use its own workflow without changing any other site's status or records.
+        const requestedScope = (opts?.siteIds?.length ? opts.siteIds : opts?.siteId && opts.siteId !== 'ALL' ? [opts.siteId] : [])
+            .map((s) => String(s).trim())
+            .filter((s) => s && s !== 'ALL');
+        const scopeSiteIds = new Set();
+        for (const raw of requestedScope) {
+            if (!mongoose_1.default.Types.ObjectId.isValid(raw))
+                throw ApiError_1.ApiError.badRequest(`Invalid siteId scope: "${raw}"`);
+            scopeSiteIds.add(raw);
+        }
+        const scopeSiteId = scopeSiteIds.size === 1 ? new mongoose_1.default.Types.ObjectId([...scopeSiteIds][0]) : null;
+        const scopedSiteId = scopeSiteId ? scopeSiteId.toString() : null;
+        const mode = opts?.mode === 'remaining' ? 'remaining' : 'full';
+        if (scopedSiteId) {
+            const siteExists = await Employee_1.Employee.db.model('Site').exists({ _id: scopeSiteId });
+            if (!siteExists)
+                throw ApiError_1.ApiError.notFound('Selected site not found');
+        }
         let run = await GuardPayrollRun_1.GuardPayrollRun.findOne({ periodKey });
         if (!run) {
             // Concurrent calculations race on the unique periodKey index: the loser
@@ -79,11 +127,45 @@ class GuardPayrollRunService {
                 }
             }
         }
-        if (!EDITABLE()) {
-            throw ApiError_1.ApiError.conflict(`Payroll for ${periodKey} is ${run.status}. RETURN it for correction before recalculating.`);
+        let workflow;
+        if (scopedSiteId) {
+            if (run.siteWorkflows.length === 0) {
+                if (!EDITABLE_STATUSES.includes(run.status)) {
+                    throw ApiError_1.ApiError.conflict(`Payroll for ${periodKey} is ${run.status}. RETURN it for correction before recalculating a site.`);
+                }
+                // Convert an editable whole-period run once, copying each site's existing
+                // snapshot totals/status. Old fingerprints force a recalc before submit.
+                await this.initializeSiteWorkflows(run);
+            }
+            workflow = run.siteWorkflows.find((w) => siteIdOf(w.siteId) === scopedSiteId);
+            if (workflow && !EDITABLE_STATUSES.includes(workflow.status)) {
+                throw ApiError_1.ApiError.conflict(`Payroll for this site in ${periodKey} is ${workflow.status}. RETURN it for correction before recalculating.`);
+            }
+            if (!workflow) {
+                const siteDoc = await Employee_1.Employee.db.model('Site').findById(scopeSiteId).select('siteName').lean();
+                run.siteWorkflows.push({
+                    siteId: scopeSiteId,
+                    siteName: siteDoc?.siteName || '',
+                    status: types_1.PayrollRecordStatus.DRAFT,
+                    problems: [],
+                    returnHistory: [],
+                    totals: emptyTotals(),
+                });
+                workflow = run.siteWorkflows[run.siteWorkflows.length - 1];
+            }
         }
-        const wasReturned = run.status === types_1.PayrollRecordStatus.RETURNED;
-        const inputFingerprint = await this.inputFingerprint(periodKey);
+        else {
+            if (run.siteWorkflows.length > 0) {
+                throw ApiError_1.ApiError.conflict('This payroll month uses separate site workflows. Select one site to calculate or recalculate.');
+            }
+            if (!EDITABLE_STATUSES.includes(run.status)) {
+                throw ApiError_1.ApiError.conflict(`Payroll for ${periodKey} is ${run.status}. RETURN it for correction before recalculating.`);
+            }
+        }
+        const wasReturned = scopedSiteId ? workflow.status === types_1.PayrollRecordStatus.RETURNED : run.status === types_1.PayrollRecordStatus.RETURNED;
+        const inputFingerprint = scopedSiteId
+            ? await this.inputFingerprint(periodKey, [scopedSiteId])
+            : await this.inputFingerprint(periodKey);
         const config = await guardPayrollConfig_service_1.GuardPayrollConfigService.getNumbers();
         const [pensionRule, taxTable] = await Promise.all([
             statutory_service_1.StatutoryService.getPensionRuleForPeriod(start),
@@ -133,20 +215,7 @@ class GuardPayrollRunService {
         }
         // ── Scope resolution ─────────────────────────────────────────────
         // The run's scope is a primary site: only guards whose effective primary
-        // site in the period is that site belong to the run when scoped.
-        // Scope is one site, several sites, or all sites. `siteIds` wins over the
-        // single `siteId` so old callers keep working.
-        const requestedScope = (opts?.siteIds?.length ? opts.siteIds : opts?.siteId && opts.siteId !== 'ALL' ? [opts.siteId] : [])
-            .map((s) => String(s).trim())
-            .filter((s) => s && s !== 'ALL');
-        const scopeSiteIds = new Set();
-        for (const raw of requestedScope) {
-            if (!mongoose_1.default.Types.ObjectId.isValid(raw))
-                throw ApiError_1.ApiError.badRequest(`Invalid siteId scope: "${raw}"`);
-            scopeSiteIds.add(raw);
-        }
-        const scopeSiteId = scopeSiteIds.size === 1 ? new mongoose_1.default.Types.ObjectId([...scopeSiteIds][0]) : null;
-        const mode = opts?.mode === 'remaining' ? 'remaining' : 'full';
+        // site in the period is that site belong to the workflow when scoped.
         /** Guards in the active scope, keyed by id, with their resolved primary. */
         const scopePrimary = new Map();
         let scopedGuards;
@@ -189,7 +258,7 @@ class GuardPayrollRunService {
             // Incremental re-run: never touch or duplicate an existing record.
             if (mode === 'remaining' && existingIds.has(guardKey))
                 continue;
-            const guardName = `${guard.firstName} ${guard.lastName}`.trim();
+            const guardName = [guard.firstName, guard.middleName, guard.lastName].filter(Boolean).join(' ');
             const guardAssignments = assignmentsByGuard.get(guardKey) || [];
             if (guardAssignments.length === 0) {
                 problems.push({
@@ -429,39 +498,61 @@ class GuardPayrollRunService {
         // guards; other sites' previously recorded problems are preserved.
         const scopedIds = new Set(scopedGuards.map((g) => String(g._id)));
         const preservedProblems = run.problems.filter((p) => !scopedIds.has(String(p.employeeId)));
-        // Totals always reflect the whole run (all records, not just this pass).
-        const allRecords = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id }).select('grossEarnings employeePension employerPension incomeTax totalDeductions netPay').lean();
-        const totals = {
-            guards: allRecords.length,
-            grossEarnings: (0, guardPayrollEngine_1.round2)(allRecords.reduce((s, r) => s + (r.grossEarnings || 0), 0)),
-            employeePension: (0, guardPayrollEngine_1.round2)(allRecords.reduce((s, r) => s + (r.employeePension || 0), 0)),
-            employerPension: (0, guardPayrollEngine_1.round2)(allRecords.reduce((s, r) => s + (r.employerPension || 0), 0)),
-            incomeTax: (0, guardPayrollEngine_1.round2)(allRecords.reduce((s, r) => s + (r.incomeTax || 0), 0)),
-            totalDeductions: (0, guardPayrollEngine_1.round2)(allRecords.reduce((s, r) => s + (r.totalDeductions || 0), 0)),
-            netPay: (0, guardPayrollEngine_1.round2)(allRecords.reduce((s, r) => s + (r.netPay || 0), 0)),
-        };
-        // Final guard right before the records/totals are committed: a run that
-        // was SUBMITTED/CHECKED/APPROVED/PAID while this long calculation ran
-        // must NOT be overwritten (defect fixed 2026-10, see stabilization report).
-        const freshStatus = (await GuardPayrollRun_1.GuardPayrollRun.findById(run._id).select('status').lean());
-        if (freshStatus && !EDITABLE_STATUSES.includes(freshStatus.status)) {
+        // Totals always reflect the whole monthly run (all records, not just this pass).
+        const allRecords = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id })
+            .select('primarySite.siteId grossEarnings employeePension employerPension incomeTax totalDeductions netPay')
+            .lean();
+        const totals = workflowTotals(allRecords);
+        const siteProblems = [...problems, ...guardWarnings.map((w) => ({ ...w, level: 'WARNING' }))];
+        // Final guard right before the records/totals are committed: a run or site
+        // workflow that became non-editable while this long calculation ran must not
+        // be overwritten.
+        const freshStatus = await GuardPayrollRun_1.GuardPayrollRun.findById(run._id).select('status siteWorkflows').lean();
+        if (scopedSiteId) {
+            const freshWorkflow = freshStatus?.siteWorkflows?.find((w) => siteIdOf(w.siteId) === scopedSiteId);
+            if (freshWorkflow && !EDITABLE_STATUSES.includes(freshWorkflow.status)) {
+                throw ApiError_1.ApiError.conflict(`Payroll for this site in ${periodKey} moved to ${freshWorkflow.status} during calculation; recalculating was aborted. RETURN it for correction first.`);
+            }
+            if (!freshWorkflow && freshStatus && !(freshStatus.siteWorkflows?.length) && !EDITABLE_STATUSES.includes(freshStatus.status)) {
+                throw ApiError_1.ApiError.conflict(`Payroll for ${periodKey} moved to ${freshStatus.status} during calculation; recalculating was aborted. RETURN it for correction first.`);
+            }
+        }
+        else if (freshStatus && !EDITABLE_STATUSES.includes(freshStatus.status)) {
             throw ApiError_1.ApiError.conflict(`Payroll for ${periodKey} moved to ${freshStatus.status} during calculation; recalculating was aborted. RETURN it for correction first.`);
         }
-        run.status = types_1.PayrollRecordStatus.CALCULATED;
-        run.calculatedBy = userId;
-        run.calculatedAt = new Date();
-        run.inputFingerprint = inputFingerprint;
-        // Merge the per-guard NO_ADDITIONAL_SITE_COMPENSATION warnings collected
-        // during the loop so they are visible on the run (not swallowed).
-        run.problems = [...preservedProblems, ...problems, ...guardWarnings.map((w) => ({ ...w, level: 'WARNING' }))];
         const scopeNames = scopeSiteIds.size
             ? (await Employee_1.Employee.db.model('Site').find({ _id: { $in: [...scopeSiteIds] } }).select('siteName').lean())
                 .map((s) => s.siteName)
                 .sort()
             : [];
-        run.scopeSiteId = scopeSiteId;
-        run.scopeSiteIds = [...scopeSiteIds].map((id) => new mongoose_1.default.Types.ObjectId(id));
-        run.scopeSiteName = scopeNames.join(', ');
+        if (scopedSiteId && workflow) {
+            const siteRecords = allRecords.filter((r) => siteIdOf(r.primarySite?.siteId) === scopedSiteId);
+            workflow.siteName = scopeNames.join(', ') || workflow.siteName || '';
+            workflow.status = types_1.PayrollRecordStatus.CALCULATED;
+            workflow.calculatedBy = userId;
+            workflow.calculatedAt = new Date();
+            workflow.inputFingerprint = inputFingerprint;
+            workflow.problems = siteProblems;
+            workflow.totals = workflowTotals(siteRecords);
+            run.problems = [...preservedProblems, ...siteProblems];
+            run.status = this.summarizeSiteStatus(run.siteWorkflows);
+            run.scopeSiteId = scopeSiteId;
+            run.scopeSiteIds = [scopeSiteId];
+            run.scopeSiteName = scopeNames.join(', ');
+            run.markModified('siteWorkflows');
+        }
+        else {
+            run.status = types_1.PayrollRecordStatus.CALCULATED;
+            run.calculatedBy = userId;
+            run.calculatedAt = new Date();
+            run.inputFingerprint = inputFingerprint;
+            // Merge the per-guard warnings collected during the loop so they are
+            // visible on the run (not swallowed).
+            run.problems = [...preservedProblems, ...siteProblems];
+            run.scopeSiteId = scopeSiteId;
+            run.scopeSiteIds = [...scopeSiteIds].map((id) => new mongoose_1.default.Types.ObjectId(id));
+            run.scopeSiteName = scopeNames.join(', ');
+        }
         run.lastCalcMode = mode;
         run.totals = totals;
         await run.save();
@@ -470,55 +561,173 @@ class GuardPayrollRunService {
             action: wasReturned ? 'GUARD_PAYROLL_RECALCULATE' : 'GUARD_PAYROLL_CALCULATE',
             entity: 'GuardPayrollRun',
             entityId: run._id.toString(),
-            newValues: { periodKey, status: run.status, guards: totals.guards, netPay: totals.netPay, problems: problems.length, scope: scopeNames.join(', ') || 'ALL', mode },
+            newValues: { periodKey, status: workflow?.status || run.status, guards: totals.guards, netPay: totals.netPay, problems: siteProblems.length, scope: scopeNames.join(', ') || 'ALL', mode, ...(scopedSiteId ? { siteId: scopedSiteId, siteNetPay: workflow?.totals.netPay } : {}) },
             ipAddress: auditCtx?.ip,
             userAgent: auditCtx?.ua,
         });
-        return this.getRun(run._id.toString());
+        return this.getRun(run._id.toString(), scopedSiteId || undefined);
+    }
+    /** One status for the monthly run container while each site keeps its own workflow status. */
+    static summarizeSiteStatus(workflows) {
+        if (!workflows.length)
+            return types_1.PayrollRecordStatus.DRAFT;
+        return workflows.reduce((best, wf) => {
+            const rank = STATUS_RANK[wf.status] ?? 0;
+            const bestRank = STATUS_RANK[best] ?? 0;
+            return rank > bestRank ? wf.status : best;
+        }, workflows[0].status);
+    }
+    /** Convert a legacy editable whole-period run into per-site workflows, without touching records. */
+    static async initializeSiteWorkflows(run) {
+        const records = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id })
+            .select('employeeId primarySite.siteId primarySite.siteName snapshot.employeeCode grossEarnings employeePension employerPension incomeTax totalDeductions netPay')
+            .lean();
+        const bySite = new Map();
+        for (const rec of records) {
+            const rawId = rec.primarySite?.siteId;
+            const key = siteIdOf(rawId);
+            if (!key || !mongoose_1.default.Types.ObjectId.isValid(key))
+                continue;
+            if (!bySite.has(key)) {
+                bySite.set(key, {
+                    siteId: new mongoose_1.default.Types.ObjectId(key),
+                    siteName: rec.primarySite?.siteName || '',
+                    records: [],
+                    employeeIds: new Set(),
+                });
+            }
+            const group = bySite.get(key);
+            group.records.push(rec);
+            if (rec.employeeId)
+                group.employeeIds.add(String(rec.employeeId));
+        }
+        const problems = run.problems || [];
+        run.siteWorkflows = Array.from(bySite.values()).map((group) => ({
+            siteId: group.siteId,
+            siteName: group.siteName,
+            status: run.status,
+            calculatedBy: run.calculatedBy,
+            calculatedAt: run.calculatedAt,
+            inputFingerprint: run.inputFingerprint,
+            submittedBy: run.submittedBy,
+            submittedAt: run.submittedAt,
+            checkedBy: run.checkedBy,
+            checkedAt: run.checkedAt,
+            approvedBy: run.approvedBy,
+            approvedAt: run.approvedAt,
+            paidBy: run.paidBy,
+            paidAt: run.paidAt,
+            paymentRef: run.paymentRef,
+            problems: problems.filter((p) => group.employeeIds.has(String(p.employeeId))),
+            returnHistory: (run.returnHistory || []).map((h) => ({ ...h })),
+            totals: workflowTotals(group.records),
+        }));
+        run.markModified('siteWorkflows');
+    }
+    /** Find one site workflow, converting an editable legacy run if necessary. */
+    static async resolveSiteWorkflow(run, siteId, action) {
+        if (!siteId || !mongoose_1.default.Types.ObjectId.isValid(siteId)) {
+            throw ApiError_1.ApiError.badRequest(`Select a valid site before you ${action}.`);
+        }
+        if (run.siteWorkflows.length === 0) {
+            if (!EDITABLE_STATUSES.includes(run.status)) {
+                throw ApiError_1.ApiError.conflict(`Cannot ${action}: payroll for ${run.periodKey} is ${run.status}. Select a site from an editable run first.`);
+            }
+            await this.initializeSiteWorkflows(run);
+        }
+        const workflow = run.siteWorkflows.find((w) => siteIdOf(w.siteId) === String(siteId));
+        if (!workflow) {
+            throw ApiError_1.ApiError.badRequest(`No payroll calculation exists for the selected site in ${run.periodKey}. Calculate this site first.`);
+        }
+        return workflow;
     }
     /** Stable digest of authoritative inputs; an editable calculation may become stale. */
-    static async inputFingerprint(periodKey) {
+    static async inputFingerprint(periodKey, siteIds) {
         const { year, month, start, end } = monthWindow(periodKey);
-        const guards = await Employee_1.Employee.find({ category: types_1.EmployeeCategory.GUARD, status: { $in: [types_1.EmployeeStatus.ACTIVE, types_1.EmployeeStatus.CONTRACTED] } })
-            .select('employeeCode firstName lastName bankName accountNumber status').sort({ _id: 1 }).lean();
-        const ids = guards.map(g => g._id);
-        const [hours, assignments, contracts, rates, deductions, config, tax, pension] = await Promise.all([
+        const allGuards = await Employee_1.Employee.find({ category: types_1.EmployeeCategory.GUARD, status: { $in: [types_1.EmployeeStatus.ACTIVE, types_1.EmployeeStatus.CONTRACTED] } })
+            .select('employeeCode firstName middleName lastName bankName accountNumber status').sort({ _id: 1 }).lean();
+        const scope = (siteIds || []).map(String).filter((id) => mongoose_1.default.Types.ObjectId.isValid(id));
+        const scoped = scope.length > 0;
+        // Resolve primary-site scope first so changes to another site's guards do
+        // not make this site's calculation appear stale.
+        const allAssignments = scoped
+            ? await PrimarySiteAssignment_1.PrimarySiteAssignment.find({
+                guardId: { $in: allGuards.map((g) => g._id) },
+                effectiveFrom: { $lte: end },
+                $or: [{ effectiveTo: null }, { effectiveTo: { $exists: false } }, { effectiveTo: { $gte: start } }],
+            }).select('guardId siteId role isPrimary effectiveFrom effectiveTo').sort({ _id: 1 }).lean()
+            : [];
+        const scopeSet = new Set(scope);
+        const assignmentsByGuard = new Map();
+        for (const a of allAssignments) {
+            const key = String(a.guardId);
+            if (!assignmentsByGuard.has(key))
+                assignmentsByGuard.set(key, []);
+            assignmentsByGuard.get(key).push(a);
+        }
+        const guards = scoped
+            ? allGuards.filter((g) => {
+                const resolution = (0, assignmentTimeline_1.resolveMonthlyPrimary)(assignmentsByGuard.get(String(g._id)) || [], start, end);
+                const primaryId = resolution.assignment ? siteIdOf(resolution.assignment.siteId) : '';
+                return !!primaryId && scopeSet.has(primaryId);
+            })
+            : allGuards;
+        const ids = guards.map((g) => g._id);
+        const [hours, assignments, contracts, allRates, deductions, config, tax, pension] = await Promise.all([
             monthlyHours_service_1.GuardMonthlyHoursService.getPayrollHours(year, month),
-            PrimarySiteAssignment_1.PrimarySiteAssignment.find({ guardId: { $in: ids }, effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).select('guardId siteId role isPrimary effectiveFrom effectiveTo').sort({ _id: 1 }).lean(),
-            Contract_1.Contract.find({ employeeId: { $in: ids }, status: 'ACTIVE', contractStartDate: { $lte: end }, $or: [{ contractEndDate: null }, { contractEndDate: { $gte: start } }] }).select('employeeId contractStartDate contractEndDate pensionEnrolled contractType wage').sort({ _id: 1 }).lean(),
-            GuardSiteCompensation_1.GuardSiteCompensation.find({ effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).select('siteId role compensationAmount formula effectiveFrom effectiveTo').sort({ _id: 1 }).lean(),
+            PrimarySiteAssignment_1.PrimarySiteAssignment.find({ guardId: { $in: ids }, effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $exists: false } }, { effectiveTo: { $gte: start } }] }).select('guardId siteId role isPrimary effectiveFrom effectiveTo').sort({ _id: 1 }).lean(),
+            Contract_1.Contract.find({ employeeId: { $in: ids }, status: 'ACTIVE', contractStartDate: { $lte: end }, $or: [{ contractEndDate: null }, { contractEndDate: { $exists: false } }, { contractEndDate: { $gte: start } }] }).select('employeeId contractStartDate contractEndDate pensionEnrolled contractType wage').sort({ _id: 1 }).lean(),
+            GuardSiteCompensation_1.GuardSiteCompensation.find({ effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $exists: false } }, { effectiveTo: { $gte: start } }] }).select('siteId role compensationAmount formula rateMode rates transportMode transportFixedAmount effectiveFrom effectiveTo').sort({ _id: 1 }).lean(),
             EmployeeDeduction_1.EmployeeDeduction.find({ employeeId: { $in: ids }, status: 'ACTIVE' }).sort({ _id: 1 }).lean(),
             guardPayrollConfig_service_1.GuardPayrollConfigService.getNumbers(), statutory_service_1.StatutoryService.getTaxTableForPeriod(start), statutory_service_1.StatutoryService.getPensionRuleForPeriod(start),
         ]);
-        const canonicalHours = hours.guards.sort((a, b) => a.guardId.localeCompare(b.guardId)).map(g => ({ guardId: g.guardId, sites: g.sites.sort((a, b) => a.siteId.localeCompare(b.siteId)) }));
+        const scopedGuardIds = new Set(guards.map((g) => String(g._id)));
+        let rates = allRates;
+        if (scoped) {
+            const relevantSites = new Set();
+            for (const a of assignments)
+                relevantSites.add(siteIdOf(a.siteId));
+            for (const g of hours.guards) {
+                if (!scopedGuardIds.has(String(g.guardId)))
+                    continue;
+                for (const s of g.sites)
+                    relevantSites.add(String(s.siteId));
+            }
+            rates = rates.filter((r) => relevantSites.has(siteIdOf(r.siteId)));
+        }
+        const scopedHours = scoped ? hours.guards.filter((g) => scopedGuardIds.has(String(g.guardId))) : hours.guards;
+        const canonicalHours = scopedHours.sort((a, b) => a.guardId.localeCompare(b.guardId)).map(g => ({ guardId: g.guardId, sites: g.sites.sort((a, b) => a.siteId.localeCompare(b.siteId)) }));
         return (0, node_crypto_1.createHash)('sha256').update(JSON.stringify({ guards, hours: canonicalHours, assignments, contracts, rates, deductions, config, tax: tax?.toObject(), pension: pension?.toObject() })).digest('hex');
     }
     /** Read-only period preflight, using the same canonical site-hours and effective rates as calculation. */
     static async readiness(periodKey, options = {}) {
         const { year, month, start, end } = monthWindow(periodKey);
+        const scopeIds = (options.siteIds || []).map((id) => String(id)).filter((id) => mongoose_1.default.Types.ObjectId.isValid(id));
+        const scoped = scopeIds.length > 0;
+        const scopeSet = new Set(scopeIds);
         const allGuards = await Employee_1.Employee.find({ category: types_1.EmployeeCategory.GUARD, status: { $in: [types_1.EmployeeStatus.ACTIVE, types_1.EmployeeStatus.CONTRACTED] } }).sort({ employeeCode: 1 });
         const ids = allGuards.map(g => g._id);
         const [assignments, contracts, feed, tax, pension, lock] = await Promise.all([
             PrimarySiteAssignment_1.PrimarySiteAssignment.find({ guardId: { $in: ids }, effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).populate('siteId', 'siteName siteCode'),
             Contract_1.Contract.find({ employeeId: { $in: ids }, status: 'ACTIVE', contractStartDate: { $lte: end }, $or: [{ contractEndDate: null }, { contractEndDate: { $gte: start } }] }).sort({ contractStartDate: -1 }),
-            monthlyHours_service_1.GuardMonthlyHoursService.getPayrollHours(year, month), statutory_service_1.StatutoryService.getTaxTableForPeriod(start), statutory_service_1.StatutoryService.getPensionRuleForPeriod(start), guardPayrollLock_service_1.GuardPayrollLockService.getLockInfo(periodKey),
+            monthlyHours_service_1.GuardMonthlyHoursService.getPayrollHours(year, month), statutory_service_1.StatutoryService.getTaxTableForPeriod(start), statutory_service_1.StatutoryService.getPensionRuleForPeriod(start), guardPayrollLock_service_1.GuardPayrollLockService.getLockInfo(periodKey, scopeIds.length === 1 ? scopeIds[0] : undefined),
         ]);
-        // Scope: one or more selected sites. Only guards with an assignment at a
-        // selected site in this period are checked, so the numbers and the blocker
-        // list match the site the user picked.
-        const scopeIds = (options.siteIds || []).map((id) => String(id)).filter((id) => mongoose_1.default.Types.ObjectId.isValid(id));
-        const scoped = scopeIds.length > 0;
-        const scopeSet = new Set(scopeIds);
+        // Scope matches calculation: only guards whose effective PRIMARY site is
+        // selected belong to this site's payroll. Additional-site work stays in the
+        // guard's primary-site record and is never paid twice.
         const guards = scoped
-            ? allGuards.filter((g) => assignments.some((a) => a.guardId.toString() === g._id.toString() &&
-                (0, assignmentTimeline_1.intersectsPeriod)(a, start, end) &&
-                scopeSet.has(String((a.siteId?._id || a.siteId)))))
+            ? allGuards.filter((g) => {
+                const owned = assignments.filter((a) => a.guardId.toString() === g._id.toString());
+                const resolution = (0, assignmentTimeline_1.resolveMonthlyPrimary)(owned, start, end);
+                const primaryId = resolution.assignment ? siteIdOf(resolution.assignment.siteId) : '';
+                return !!primaryId && scopeSet.has(primaryId);
+            })
             : allGuards;
         const issues = [];
         const warnings = [];
         if (!guards.length)
             issues.push({ code: 'NO_GUARDS', message: scoped
-                    ? `No guard has a site assignment for the selected site in ${periodKey}. Assign guards to this site with an effective date on or before ${start.toISOString().slice(0, 10)}.`
+                    ? `No guard has a primary site assignment for the selected site in ${periodKey}. Assign guards to this site with an effective date on or before ${start.toISOString().slice(0, 10)}.`
                     : 'Register guards and complete their effective contracts before preparing payroll.' });
         if (!tax?.brackets.length)
             issues.push({ code: 'MISSING_STATUTORY_CONFIG', message: 'Configure an effective Guard income tax table in Payroll Settings.' });
@@ -618,9 +827,29 @@ class GuardPayrollRunService {
     // ───────────────────────────────────────────────────────────────────
     // Reads
     // ───────────────────────────────────────────────────────────────────
-    /** Status-guarded recalculation of an existing run by its id (keeps the run's site scope). */
-    static async recalculate(runId, userId, auditCtx) {
+    /** Status-guarded recalculation of one site workflow, or a legacy whole-period run. */
+    static async recalculate(runId, userId, auditCtx, siteId) {
         const run = await this.loadRun(runId);
+        const requestedSite = siteId && siteId !== 'ALL' ? String(siteId) : null;
+        if (requestedSite) {
+            if (!mongoose_1.default.Types.ObjectId.isValid(requestedSite))
+                throw ApiError_1.ApiError.badRequest(`Invalid siteId: "${requestedSite}"`);
+            if (run.siteWorkflows.length > 0) {
+                const workflow = run.siteWorkflows.find((w) => siteIdOf(w.siteId) === requestedSite);
+                if (!workflow)
+                    throw ApiError_1.ApiError.badRequest(`No payroll calculation exists for this site in ${run.periodKey}. Calculate this site first.`);
+                if (!EDITABLE_STATUSES.includes(workflow.status)) {
+                    throw ApiError_1.ApiError.conflict(`Payroll for this site in ${run.periodKey} is ${workflow.status}. RETURN it for correction before recalculating.`);
+                }
+            }
+            else if (!EDITABLE_STATUSES.includes(run.status)) {
+                throw ApiError_1.ApiError.conflict(`Payroll for ${run.periodKey} is ${run.status}. RETURN it for correction before recalculating a site.`);
+            }
+            return this.calculate(run.periodKey, userId, auditCtx, { siteIds: [requestedSite], mode: 'full' });
+        }
+        if (run.siteWorkflows.length > 0) {
+            throw ApiError_1.ApiError.badRequest('Select a site to recalculate; this payroll contains separate site workflows.');
+        }
         if (!EDITABLE_STATUSES.includes(run.status)) {
             throw ApiError_1.ApiError.conflict(`Payroll for ${run.periodKey} is ${run.status}. RETURN it for correction before recalculating.`);
         }
@@ -642,17 +871,32 @@ class GuardPayrollRunService {
         const run = await GuardPayrollRun_1.GuardPayrollRun.findById(runId);
         if (!run)
             throw ApiError_1.ApiError.notFound('Guard payroll run not found');
-        let records = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id }).sort({ 'snapshot.employeeCode': 1 });
-        // Partial-run info: guards in the run's scope without a record yet.
-        const partial = await this.computePartial(run);
-        // Optional site filter (primary site matches, ObjectId or embedded doc).
-        if (siteId && siteId !== 'ALL') {
-            records = records.filter((r) => {
-                const psid = r.primarySite?.siteId;
-                const resolved = psid?._id ? String(psid._id) : String(psid || '');
-                return resolved === String(siteId);
-            });
+        const requestedSite = siteId && siteId !== 'ALL' ? String(siteId) : null;
+        if (requestedSite && !mongoose_1.default.Types.ObjectId.isValid(requestedSite)) {
+            throw ApiError_1.ApiError.badRequest(`Invalid siteId: "${requestedSite}"`);
         }
+        const allRecords = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id }).sort({ 'snapshot.employeeCode': 1 });
+        // Sites available in this monthly run (from records and site workflows).
+        const availableSitesMap = new Map();
+        for (const rec of allRecords) {
+            const sid = siteIdOf(rec.primarySite?.siteId);
+            if (!sid)
+                continue;
+            if (!availableSitesMap.has(sid))
+                availableSitesMap.set(sid, { siteId: sid, siteName: rec.primarySite?.siteName || sid });
+        }
+        for (const wf of run.siteWorkflows || []) {
+            const sid = siteIdOf(wf.siteId);
+            if (!sid)
+                continue;
+            if (!availableSitesMap.has(sid))
+                availableSitesMap.set(sid, { siteId: sid, siteName: wf.siteName || sid });
+        }
+        const availableSites = Array.from(availableSitesMap.values());
+        const records = requestedSite
+            ? allRecords.filter((r) => siteIdOf(r.primarySite?.siteId) === requestedSite)
+            : allRecords;
+        const partial = await this.computePartial(run, requestedSite);
         const attendance = { periodKey: run.periodKey, daysInMonth: new Date(Date.UTC(Number(run.periodKey.slice(0, 4)), Number(run.periodKey.slice(5)), 0)).getUTCDate(),
             kind: 'GUARD', rows: records.map((r) => {
                 const saved = r.toObject();
@@ -667,22 +911,99 @@ class GuardPayrollRunService {
                     percentageOfStandard: (0, guardPayrollEngine_1.round2)(primaryHours / r.primarySite.standardMonthlyHours * 100),
                     hasAttendance: normalHours + sundayHours + otHours > 0, suggestedAmount: null };
             }) };
-        return { run, records, attendance, partial, skipped: run.problems };
+        let runView = run;
+        if (requestedSite) {
+            const workflow = (run.siteWorkflows || []).find((w) => siteIdOf(w.siteId) === requestedSite);
+            const siteName = workflow?.siteName || availableSitesMap.get(requestedSite)?.siteName || run.scopeSiteName || '';
+            const base = run.toObject();
+            if (workflow) {
+                runView = {
+                    ...base,
+                    status: workflow.status,
+                    calculatedBy: workflow.calculatedBy,
+                    calculatedAt: workflow.calculatedAt,
+                    submittedBy: workflow.submittedBy,
+                    submittedAt: workflow.submittedAt,
+                    checkedBy: workflow.checkedBy,
+                    checkedAt: workflow.checkedAt,
+                    approvedBy: workflow.approvedBy,
+                    approvedAt: workflow.approvedAt,
+                    paidBy: workflow.paidBy,
+                    paidAt: workflow.paidAt,
+                    paymentRef: workflow.paymentRef,
+                    problems: workflow.problems,
+                    returnHistory: workflow.returnHistory,
+                    totals: workflowTotals(records),
+                    scopeSiteId: requestedSite,
+                    scopeSiteName: siteName,
+                    siteWorkflow: workflow,
+                };
+            }
+            else if ((run.siteWorkflows || []).length > 0) {
+                // Site not calculated yet in a month that already uses site workflows.
+                runView = {
+                    ...base,
+                    status: types_1.PayrollRecordStatus.DRAFT,
+                    submittedBy: undefined, submittedAt: undefined,
+                    checkedBy: undefined, checkedAt: undefined,
+                    approvedBy: undefined, approvedAt: undefined,
+                    paidBy: undefined, paidAt: undefined, paymentRef: undefined,
+                    problems: [],
+                    returnHistory: [],
+                    totals: workflowTotals(records),
+                    scopeSiteId: requestedSite,
+                    scopeSiteName: siteName,
+                };
+            }
+            else {
+                // Legacy whole-period run: keep run status, expose only this site's rows.
+                const siteEmployeeIds = new Set(records.map((r) => String(r.employeeId)));
+                runView = {
+                    ...base,
+                    problems: (run.problems || []).filter((p) => siteEmployeeIds.has(String(p.employeeId))),
+                    totals: workflowTotals(records),
+                    scopeSiteId: requestedSite,
+                    scopeSiteName: siteName,
+                };
+            }
+        }
+        const displayRecords = await this.recordsWithCurrentFullNames(records);
+        return { run: runView, records: displayRecords, attendance, partial, skipped: runView.problems || [], availableSites };
+    }
+    /** Older snapshots saved only first + last name; show all current name parts without changing saved payroll documents. */
+    static async recordsWithCurrentFullNames(records) {
+        const ids = Array.from(new Set(records.map((r) => String(r.employeeId)).filter((id) => mongoose_1.default.Types.ObjectId.isValid(id))));
+        if (!ids.length)
+            return records;
+        const employees = await Employee_1.Employee.find({ _id: { $in: ids } }).select('firstName middleName lastName').lean();
+        const names = new Map();
+        for (const employee of employees) {
+            const fullName = [employee.firstName, employee.middleName, employee.lastName].filter(Boolean).join(' ').trim();
+            if (fullName)
+                names.set(String(employee._id), fullName);
+        }
+        return records.map((record) => {
+            const fullName = names.get(String(record.employeeId));
+            if (!fullName)
+                return record;
+            const copy = typeof record.toObject === 'function' ? record.toObject() : { ...record };
+            copy.snapshot = { ...(copy.snapshot || {}), fullName };
+            return copy;
+        });
     }
     /**
      * Partial-run census for the run detail view: how many guards belong to the
-     * run's site scope, how many of them are calculated, skipped, and simply not
-     * included yet ("Calculate remaining" candidates). Read-only.
+     * run or site scope, how many are calculated, how many are missing. Read-only.
      */
-    static async computePartial(run) {
+    static async computePartial(run, siteId) {
         const { start, end } = monthWindow(run.periodKey);
         const guards = await Employee_1.Employee.find({ category: types_1.EmployeeCategory.GUARD, status: { $in: [types_1.EmployeeStatus.ACTIVE, types_1.EmployeeStatus.CONTRACTED] } }).select('_id').lean();
         const ids = guards.map((g) => g._id);
-        const assignments = await PrimarySiteAssignment_1.PrimarySiteAssignment.find({ guardId: { $in: ids }, effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).select('guardId siteId isPrimary').lean();
-        const scopeKeys = new Set((run.scopeSiteIds || []).map((id) => String(id)));
-        if (run.scopeSiteId)
+        const assignments = await PrimarySiteAssignment_1.PrimarySiteAssignment.find({ guardId: { $in: ids }, effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).select('guardId siteId isPrimary effectiveFrom effectiveTo').lean();
+        const scopeKeys = siteId ? new Set([String(siteId)]) : new Set((run.scopeSiteIds || []).map((id) => String(id)));
+        if (!siteId && run.scopeSiteId)
             scopeKeys.add(String(run.scopeSiteId));
-        const scopeSiteKey = scopeKeys.size ? [...scopeKeys].join(', ') : null;
+        const workflow = siteId ? (run.siteWorkflows || []).find((w) => siteIdOf(w.siteId) === String(siteId)) : null;
         const inScope = new Set();
         const byGuard = new Map();
         for (const a of assignments) {
@@ -694,8 +1015,9 @@ class GuardPayrollRunService {
         for (const g of guards) {
             const owned = byGuard.get(String(g._id)) || [];
             if (scopeKeys.size) {
-                const primary = owned.find((a) => a.isPrimary && scopeKeys.has((a.siteId?._id || a.siteId).toString()) && (!a.effectiveTo || new Date(a.effectiveTo) >= start));
-                if (primary)
+                const resolution = (0, assignmentTimeline_1.resolveMonthlyPrimary)(owned, start, end);
+                const primaryId = resolution.assignment ? siteIdOf(resolution.assignment.siteId) : '';
+                if (primaryId && scopeKeys.has(primaryId))
                     inScope.add(String(g._id));
             }
             else {
@@ -712,10 +1034,15 @@ class GuardPayrollRunService {
             else
                 missing += 1;
         }
-        const skipped = run.problems.filter((p) => inScope.has(String(p.employeeId))).length;
+        const skippedProblems = workflow ? workflow.problems : run.problems;
+        const skipped = skippedProblems.filter((p) => inScope.has(String(p.employeeId))).length;
+        const resolvedSiteId = siteId || (run.scopeSiteIds?.length === 1 ? String(run.scopeSiteIds[0]) : run.scopeSiteId ? String(run.scopeSiteId) : null);
+        const scopeSiteName = siteId
+            ? (workflow?.siteName || run.scopeSiteName || '')
+            : (run.scopeSiteName || '');
         return {
-            scopeSiteId: run.scopeSiteIds?.length === 1 ? String(run.scopeSiteIds[0]) : run.scopeSiteId ? String(run.scopeSiteId) : null,
-            scopeSiteName: run.scopeSiteName || '',
+            scopeSiteId: resolvedSiteId,
+            scopeSiteName,
             guardsInScope: inScope.size,
             calculated,
             skipped,
@@ -759,16 +1086,14 @@ class GuardPayrollRunService {
             throw ApiError_1.ApiError.notFound('Guard payroll run not found');
         return run;
     }
-    static assertStatus(run, allowed, action) {
+    static assertStatus(run, allowed, action, subject = 'payroll') {
         if (!allowed.includes(run.status)) {
-            throw ApiError_1.ApiError.conflict(`Cannot ${action}: payroll is ${run.status} (expected ${allowed.join(' or ')}).`);
+            throw ApiError_1.ApiError.conflict(`Cannot ${action}: ${subject} is ${run.status} (expected ${allowed.join(' or ')}).`);
         }
     }
     /**
      * Re-check the run's status AFTER any async work at the exact moment of the
-     * state-changing save. Closes the race where a run gets SUBMITTED/CHECKED/
-     * APPROVED/PAID between the initial load and this save (two concurrent
-     * lifecycle calls, or a parallel recalculate).
+     * state-changing save.
      */
     static async assertStatusAtSave(runId, allowed, action) {
         const fresh = await GuardPayrollRun_1.GuardPayrollRun.findById(runId).select('status').lean();
@@ -778,16 +1103,50 @@ class GuardPayrollRunService {
             throw ApiError_1.ApiError.conflict(`Cannot ${action}: payroll moved to ${fresh.status} while the operation was in progress.`);
         }
     }
-    /** CALCULATED → SUBMITTED. Locks attendance for the month. */
-    static async submit(runId, userId, auditCtx) {
-        return (0, payrollTransaction_1.payrollTransaction)(() => this.submitTransactional(runId, userId, auditCtx));
+    /** Re-check one site workflow's status at save time (standalone + race guard). */
+    static async assertWorkflowStatusAtSave(runId, siteId, allowed, action) {
+        const fresh = await GuardPayrollRun_1.GuardPayrollRun.findById(runId).select('siteWorkflows').lean();
+        if (!fresh)
+            throw ApiError_1.ApiError.notFound('Guard payroll run not found');
+        const wf = (fresh.siteWorkflows || []).find((w) => siteIdOf(w.siteId) === String(siteId));
+        if (!wf)
+            return; // legacy run conversion is saved by this operation
+        if (!allowed.includes(wf.status)) {
+            throw ApiError_1.ApiError.conflict(`Cannot ${action}: site payroll moved to ${wf.status} while the operation was in progress.`);
+        }
     }
-    static async submitTransactional(runId, userId, auditCtx) {
+    /** CALCULATED → SUBMITTED. Locks attendance for the month. */
+    static async submit(runId, userId, auditCtx, siteId) {
+        return (0, payrollTransaction_1.payrollTransaction)(() => this.submitTransactional(runId, userId, auditCtx, siteId));
+    }
+    static async submitTransactional(runId, userId, auditCtx, siteId) {
         const run = await this.loadRun(runId);
+        const requestedSite = siteId && siteId !== 'ALL' ? String(siteId) : null;
+        if (requestedSite) {
+            const workflow = await this.resolveSiteWorkflow(run, requestedSite, 'submit');
+            this.assertStatus(workflow, [types_1.PayrollRecordStatus.CALCULATED], 'submit', 'site payroll');
+            // Per-guard blockers are the saved skipped list; they do not block a partial run.
+            workflow.problems = workflow.problems.filter((p) => !String(p.code).startsWith('NO_ADDITIONAL_SITE_COMPENSATION'));
+            if (!workflow.totals.guards)
+                throw ApiError_1.ApiError.badRequest('No guard payroll records to submit for this site. Complete setup and attendance, then calculate this site.');
+            const currentFingerprint = await this.inputFingerprint(run.periodKey, [requestedSite]);
+            if (!workflow.inputFingerprint || workflow.inputFingerprint !== currentFingerprint) {
+                throw ApiError_1.ApiError.conflict('Payroll inputs for this site changed since calculation. Review attendance, assignments, rates and deductions, then recalculate this site before submitting.');
+            }
+            await this.assertWorkflowStatusAtSave(runId, requestedSite, [types_1.PayrollRecordStatus.CALCULATED], 'submit');
+            workflow.status = types_1.PayrollRecordStatus.SUBMITTED;
+            workflow.submittedBy = userId;
+            workflow.submittedAt = new Date();
+            run.status = this.summarizeSiteStatus(run.siteWorkflows);
+            run.markModified('siteWorkflows');
+            await run.save();
+            await this.log(userId, 'GUARD_PAYROLL_SUBMIT', run, auditCtx, undefined, { siteId: requestedSite, siteName: workflow.siteName, siteNetPay: workflow.totals.netPay });
+            return this.getRun(runId, requestedSite);
+        }
+        if (run.siteWorkflows.length > 0) {
+            throw ApiError_1.ApiError.conflict('This payroll month uses separate site workflows. Select a site to submit.');
+        }
         this.assertStatus(run, [types_1.PayrollRecordStatus.CALCULATED], 'submit');
-        // Per-guard blockers (run.problems) are the saved skipped list: they do NOT
-        // block submission. A partial run can move through the chain; the "Partial"
-        // badge stays visible until every guard in scope has a record.
         run.problems = run.problems.filter((p) => !String(p.code).startsWith('NO_ADDITIONAL_SITE_COMPENSATION'));
         if (!run.totals.guards)
             throw ApiError_1.ApiError.badRequest('No guard payroll records to submit. Complete setup and attendance, then calculate payroll.');
@@ -803,11 +1162,27 @@ class GuardPayrollRunService {
         return this.getRun(runId);
     }
     /** SUBMITTED → CHECKED. */
-    static async check(runId, userId, auditCtx) {
-        return (0, payrollTransaction_1.payrollTransaction)(() => this.checkTransactional(runId, userId, auditCtx));
+    static async check(runId, userId, auditCtx, siteId) {
+        return (0, payrollTransaction_1.payrollTransaction)(() => this.checkTransactional(runId, userId, auditCtx, siteId));
     }
-    static async checkTransactional(runId, userId, auditCtx) {
+    static async checkTransactional(runId, userId, auditCtx, siteId) {
         const run = await this.loadRun(runId);
+        const requestedSite = siteId && siteId !== 'ALL' ? String(siteId) : null;
+        if (requestedSite) {
+            const workflow = await this.resolveSiteWorkflow(run, requestedSite, 'check');
+            this.assertStatus(workflow, [types_1.PayrollRecordStatus.SUBMITTED], 'check', 'site payroll');
+            await this.assertWorkflowStatusAtSave(runId, requestedSite, [types_1.PayrollRecordStatus.SUBMITTED], 'check');
+            workflow.status = types_1.PayrollRecordStatus.CHECKED;
+            workflow.checkedBy = userId;
+            workflow.checkedAt = new Date();
+            run.status = this.summarizeSiteStatus(run.siteWorkflows);
+            run.markModified('siteWorkflows');
+            await run.save();
+            await this.log(userId, 'GUARD_PAYROLL_CHECK', run, auditCtx, undefined, { siteId: requestedSite, siteName: workflow.siteName });
+            return this.getRun(runId, requestedSite);
+        }
+        if (run.siteWorkflows.length > 0)
+            throw ApiError_1.ApiError.conflict('This payroll month uses separate site workflows. Select a site to check.');
         this.assertStatus(run, [types_1.PayrollRecordStatus.SUBMITTED], 'check');
         await this.assertStatusAtSave(runId, [types_1.PayrollRecordStatus.SUBMITTED], 'check');
         run.status = types_1.PayrollRecordStatus.CHECKED;
@@ -818,11 +1193,29 @@ class GuardPayrollRunService {
         return this.getRun(runId);
     }
     /** CHECKED → APPROVED. Settles loan/advance balances for the deductions taken. */
-    static async approve(runId, userId, auditCtx) {
-        return (0, payrollTransaction_1.payrollTransaction)(() => this.approveTransactional(runId, userId, auditCtx));
+    static async approve(runId, userId, auditCtx, siteId) {
+        return (0, payrollTransaction_1.payrollTransaction)(() => this.approveTransactional(runId, userId, auditCtx, siteId));
     }
-    static async approveTransactional(runId, userId, auditCtx) {
+    static async approveTransactional(runId, userId, auditCtx, siteId) {
         const run = await this.loadRun(runId);
+        const requestedSite = siteId && siteId !== 'ALL' ? String(siteId) : null;
+        if (requestedSite) {
+            const workflow = await this.resolveSiteWorkflow(run, requestedSite, 'approve');
+            this.assertStatus(workflow, [types_1.PayrollRecordStatus.CHECKED], 'approve', 'site payroll');
+            await this.assertWorkflowStatusAtSave(runId, requestedSite, [types_1.PayrollRecordStatus.CHECKED], 'approve');
+            workflow.status = types_1.PayrollRecordStatus.APPROVED;
+            workflow.approvedBy = userId;
+            workflow.approvedAt = new Date();
+            run.status = this.summarizeSiteStatus(run.siteWorkflows);
+            run.markModified('siteWorkflows');
+            await run.save();
+            const records = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id, 'primarySite.siteId': workflow.siteId });
+            await deductions_service_1.DeductionsService.settleRun(records);
+            await this.log(userId, 'GUARD_PAYROLL_APPROVE', run, auditCtx, undefined, { siteId: requestedSite, siteName: workflow.siteName, siteNetPay: workflow.totals.netPay });
+            return this.getRun(runId, requestedSite);
+        }
+        if (run.siteWorkflows.length > 0)
+            throw ApiError_1.ApiError.conflict('This payroll month uses separate site workflows. Select a site to approve.');
         this.assertStatus(run, [types_1.PayrollRecordStatus.CHECKED], 'approve');
         await this.assertStatusAtSave(runId, [types_1.PayrollRecordStatus.CHECKED], 'approve');
         run.status = types_1.PayrollRecordStatus.APPROVED;
@@ -838,19 +1231,40 @@ class GuardPayrollRunService {
      * SUBMITTED / CHECKED / APPROVED → RETURNED.
      * If returned after approval, loan settlements are safely rolled back to prevent double deduction.
      */
-    static async returnForCorrection(runId, reason, userId, auditCtx) {
-        return (0, payrollTransaction_1.payrollTransaction)(() => this.returnTransactional(runId, reason, userId, auditCtx));
+    static async returnForCorrection(runId, reason, userId, auditCtx, siteId) {
+        return (0, payrollTransaction_1.payrollTransaction)(() => this.returnTransactional(runId, reason, userId, auditCtx, siteId));
     }
-    static async returnTransactional(runId, reason, userId, auditCtx) {
+    static async returnTransactional(runId, reason, userId, auditCtx, siteId) {
         const run = await this.loadRun(runId);
         if (!reason || !reason.trim())
             throw ApiError_1.ApiError.badRequest('A reason is required to return payroll for correction');
+        const requestedSite = siteId && siteId !== 'ALL' ? String(siteId) : null;
+        if (requestedSite) {
+            const workflow = await this.resolveSiteWorkflow(run, requestedSite, 'return');
+            this.assertStatus(workflow, [types_1.PayrollRecordStatus.SUBMITTED, types_1.PayrollRecordStatus.CHECKED, types_1.PayrollRecordStatus.APPROVED], 'return', 'site payroll');
+            const wasApproved = workflow.status === types_1.PayrollRecordStatus.APPROVED;
+            await this.assertWorkflowStatusAtSave(runId, requestedSite, [types_1.PayrollRecordStatus.SUBMITTED, types_1.PayrollRecordStatus.CHECKED, types_1.PayrollRecordStatus.APPROVED], 'return');
+            workflow.status = types_1.PayrollRecordStatus.RETURNED;
+            const entry = { reason: reason.trim(), returnedBy: userId, returnedAt: new Date() };
+            workflow.returnHistory.push(entry);
+            run.returnHistory.push(entry);
+            run.status = this.summarizeSiteStatus(run.siteWorkflows);
+            run.markModified('siteWorkflows');
+            await run.save();
+            if (wasApproved) {
+                const records = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id, 'primarySite.siteId': workflow.siteId });
+                await deductions_service_1.DeductionsService.revertRun(records);
+            }
+            await this.log(userId, 'GUARD_PAYROLL_RETURN', run, auditCtx, reason.trim(), { siteId: requestedSite, siteName: workflow.siteName });
+            return this.getRun(runId, requestedSite);
+        }
+        if (run.siteWorkflows.length > 0)
+            throw ApiError_1.ApiError.conflict('This payroll month uses separate site workflows. Select a site to return.');
         this.assertStatus(run, [types_1.PayrollRecordStatus.SUBMITTED, types_1.PayrollRecordStatus.CHECKED, types_1.PayrollRecordStatus.APPROVED], 'return');
         const wasApproved = run.status === types_1.PayrollRecordStatus.APPROVED;
         run.status = types_1.PayrollRecordStatus.RETURNED;
         run.returnHistory.push({ reason: reason.trim(), returnedBy: userId, returnedAt: new Date() });
         await run.save();
-        // Revert deduction balances if the run had previously been approved
         if (wasApproved) {
             const records = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id });
             await deductions_service_1.DeductionsService.revertRun(records);
@@ -859,17 +1273,39 @@ class GuardPayrollRunService {
         return this.getRun(runId);
     }
     /**
-     * Delete a wrongly made calculation. Only an editable run (DRAFT, CALCULATED,
-     * RETURNED) may be deleted: the guard records and the run go together, and the
-     * deletion is written to the audit log with the period, status and totals.
-     * A submitted, approved or paid run must be RETURNED first, so money that is
-     * already in the approval cycle or already paid is never erased.
+     * Delete a wrongly made calculation. Only an editable run/site workflow may
+     * be deleted. Deleting one site never removes another site's records or workflow.
      */
-    static async deleteRun(runId, userId, auditCtx, reason) {
-        return (0, payrollTransaction_1.payrollTransaction)(() => this.deleteRunTransactional(runId, userId, auditCtx, reason));
+    static async deleteRun(runId, userId, auditCtx, reason, siteId) {
+        return (0, payrollTransaction_1.payrollTransaction)(() => this.deleteRunTransactional(runId, userId, auditCtx, reason, siteId));
     }
-    static async deleteRunTransactional(runId, userId, auditCtx, reason) {
+    static async deleteRunTransactional(runId, userId, auditCtx, reason, siteId) {
         const run = await this.loadRun(runId);
+        const requestedSite = siteId && siteId !== 'ALL' ? String(siteId) : null;
+        if (requestedSite) {
+            const workflow = await this.resolveSiteWorkflow(run, requestedSite, 'delete');
+            this.assertStatus(workflow, EDITABLE_STATUSES, 'delete', 'site payroll');
+            await this.assertWorkflowStatusAtSave(runId, requestedSite, EDITABLE_STATUSES, 'delete');
+            const siteRecords = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id, 'primarySite.siteId': workflow.siteId }).select('employeeId').lean();
+            const siteEmployeeIds = new Set(siteRecords.map((r) => String(r.employeeId)));
+            await this.log(userId, 'GUARD_PAYROLL_DELETE', run, auditCtx, reason?.trim() || `Deleted editable ${workflow.status} site payroll for ${workflow.siteName || requestedSite} with ${siteRecords.length} guard record(s).`, { siteId: requestedSite, siteName: workflow.siteName, siteNetPay: workflow.totals.netPay });
+            await GuardPayrollRecord_1.GuardPayrollRecord.deleteMany({ runId: run._id, 'primarySite.siteId': workflow.siteId });
+            run.siteWorkflows = run.siteWorkflows.filter((w) => siteIdOf(w.siteId) !== requestedSite);
+            run.problems = run.problems.filter((p) => !siteEmployeeIds.has(String(p.employeeId)));
+            const remaining = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id })
+                .select('primarySite.siteId grossEarnings employeePension employerPension incomeTax totalDeductions netPay').lean();
+            if (remaining.length === 0) {
+                await GuardPayrollRun_1.GuardPayrollRun.deleteOne({ _id: run._id });
+                return { deleted: true, periodKey: run.periodKey, status: workflow.status, records: siteRecords.length, siteId: requestedSite };
+            }
+            run.totals = workflowTotals(remaining);
+            run.status = this.summarizeSiteStatus(run.siteWorkflows);
+            run.markModified('siteWorkflows');
+            await run.save();
+            return { deleted: true, periodKey: run.periodKey, status: workflow.status, records: siteRecords.length, siteId: requestedSite };
+        }
+        if (run.siteWorkflows.length > 0)
+            throw ApiError_1.ApiError.conflict('This payroll month uses separate site workflows. Select a site to delete.');
         this.assertStatus(run, EDITABLE_STATUSES, 'delete');
         await this.assertStatusAtSave(runId, EDITABLE_STATUSES, 'delete');
         const records = await GuardPayrollRecord_1.GuardPayrollRecord.countDocuments({ runId: run._id });
@@ -878,15 +1314,18 @@ class GuardPayrollRunService {
         await GuardPayrollRun_1.GuardPayrollRun.deleteOne({ _id: run._id });
         return { deleted: true, periodKey: run.periodKey, status: run.status, records };
     }
-    /** APPROVED → PAID. Final — the run is never re-opened after payment. */
-    static async markPaid(runId, paymentRef, userId, auditCtx) {
+    /** APPROVED → PAID. Final — the run/site is never re-opened after payment. */
+    static async markPaid(runId, paymentRef, userId, auditCtx, siteId) {
+        const requestedSite = siteId && siteId !== 'ALL' ? String(siteId) : null;
+        if (requestedSite) {
+            return (0, payrollTransaction_1.payrollTransaction)(() => this.markPaidSiteTransactional(runId, paymentRef, userId, auditCtx, requestedSite));
+        }
         const run = await this.loadRun(runId);
+        if (run.siteWorkflows.length > 0)
+            throw ApiError_1.ApiError.conflict('This payroll month uses separate site workflows. Select a site to record payment.');
         this.assertStatus(run, [types_1.PayrollRecordStatus.APPROVED], 'mark paid');
         if (!paymentRef?.trim())
             throw ApiError_1.ApiError.badRequest('A bank confirmation or reconciled payment reference is required. Exporting instructions does not confirm payment.');
-        // Atomic conditional update: only flips APPROVED → PAID, and re-reads the
-        // stored status at save time. A run that was recalculated/returned/re-paid
-        // between load and save is rejected here instead of being paid twice.
         const paid = await GuardPayrollRun_1.GuardPayrollRun.findOneAndUpdate({ _id: runId, status: types_1.PayrollRecordStatus.APPROVED }, {
             $set: {
                 status: types_1.PayrollRecordStatus.PAID,
@@ -901,22 +1340,37 @@ class GuardPayrollRunService {
         await this.log(userId, 'GUARD_PAYROLL_PAY', paid, auditCtx);
         return this.getRun(runId);
     }
+    static async markPaidSiteTransactional(runId, paymentRef, userId, auditCtx, siteId) {
+        const run = await this.loadRun(runId);
+        const workflow = await this.resolveSiteWorkflow(run, siteId, 'mark paid');
+        this.assertStatus(workflow, [types_1.PayrollRecordStatus.APPROVED], 'mark paid', 'site payroll');
+        if (!paymentRef?.trim())
+            throw ApiError_1.ApiError.badRequest('A bank confirmation or reconciled payment reference is required. Exporting instructions does not confirm payment.');
+        await this.assertWorkflowStatusAtSave(runId, siteId, [types_1.PayrollRecordStatus.APPROVED], 'mark paid');
+        workflow.status = types_1.PayrollRecordStatus.PAID;
+        workflow.paidBy = userId;
+        workflow.paidAt = new Date();
+        workflow.paymentRef = paymentRef.trim();
+        run.status = this.summarizeSiteStatus(run.siteWorkflows);
+        run.markModified('siteWorkflows');
+        await run.save();
+        await this.log(userId, 'GUARD_PAYROLL_PAY', run, auditCtx, undefined, { siteId, siteName: workflow.siteName, siteNetPay: workflow.totals.netPay });
+        return this.getRun(runId, siteId);
+    }
     // ───────────────────────────────────────────────────────────────────
     // Exports & Payslips
     // ───────────────────────────────────────────────────────────────────
-    /**
-     * Every bank present in a combined staff + guard payroll month (deduped
-     * from bank snapshots across StaffPayrollRecord + GuardPayrollRecord),
-     * used to populate the export-menu bank list.
-     */
-    static async listBanksInUse(periodKey) {
+    /** Banks actually used by this month's guard snapshots (optionally one primary site). */
+    static async listBanksInUse(periodKey, siteId) {
         const q = periodKey ? { periodKey } : {};
-        const [staff, guard] = await Promise.all([
-            StaffPayrollRecord_1.StaffPayrollRecord.find(q).select('snapshot.bankName').lean(),
-            GuardPayrollRecord_1.GuardPayrollRecord.find(q).select('snapshot.bankName').lean(),
-        ]);
+        if (siteId && siteId !== 'ALL') {
+            if (!mongoose_1.default.Types.ObjectId.isValid(siteId))
+                throw ApiError_1.ApiError.badRequest(`Invalid siteId: "${siteId}"`);
+            q['primarySite.siteId'] = new mongoose_1.default.Types.ObjectId(siteId);
+        }
+        const guards = await GuardPayrollRecord_1.GuardPayrollRecord.find(q).select('snapshot.bankName').lean();
         const counts = new Map();
-        for (const doc of [...staff, ...guard]) {
+        for (const doc of guards) {
             const bank = doc.snapshot?.bankName?.trim() || 'CBE';
             counts.set(bank, (counts.get(bank) || 0) + 1);
         }
@@ -924,16 +1378,59 @@ class GuardPayrollRunService {
             .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
             .map(([bank, count]) => ({ bank, count }));
     }
-    /** Export bank disbursement batch CSV (CBE / Awash / Dashen / All). */
-    static async exportBankDisbursement(runId, bankFilter) {
+    /**
+     * Resolve the approved site/run scope for an export. A site export requires
+     * that site's own workflow to be APPROVED or PAID. A whole-run export of a
+     * site-workflow month requires every included site to be APPROVED or PAID.
+     */
+    static async exportContext(runId, reportName, siteId) {
         const run = await GuardPayrollRun_1.GuardPayrollRun.findById(runId);
         if (!run)
             throw ApiError_1.ApiError.notFound('Guard payroll run not found');
-        this.assertStatus(run, [types_1.PayrollRecordStatus.APPROVED, types_1.PayrollRecordStatus.PAID], 'generate bank instructions');
-        const records = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id }).sort({ 'snapshot.employeeCode': 1 });
+        const siteKey = siteId && siteId !== 'ALL' ? String(siteId) : null;
+        if (siteKey && !mongoose_1.default.Types.ObjectId.isValid(siteKey))
+            throw ApiError_1.ApiError.badRequest(`Invalid siteId: "${siteKey}"`);
+        let status = run.status;
+        let scopeLabel = 'payroll';
+        if (siteKey) {
+            const workflow = (run.siteWorkflows || []).find((w) => siteIdOf(w.siteId) === siteKey);
+            if (workflow) {
+                status = workflow.status;
+                scopeLabel = `payroll for ${workflow.siteName || 'the selected site'}`;
+            }
+            else if ((run.siteWorkflows || []).length > 0) {
+                throw ApiError_1.ApiError.conflict(`Cannot export ${reportName}: no payroll calculation exists for the selected site in ${run.periodKey}. Calculate this site first.`);
+            }
+            else {
+                scopeLabel = 'payroll for the selected site';
+            }
+        }
+        else if ((run.siteWorkflows || []).length > 0) {
+            const pending = run.siteWorkflows.filter((w) => !APPROVED_EXPORT_STATUSES.includes(w.status));
+            if (pending.length) {
+                throw ApiError_1.ApiError.conflict(`Cannot export ${reportName} for all sites: ${pending.map((w) => `${w.siteName || siteIdOf(w.siteId)} is ${w.status}`).join('; ')}. Approve every included site or select one approved site.`);
+            }
+            status = types_1.PayrollRecordStatus.APPROVED;
+        }
+        if (!APPROVED_EXPORT_STATUSES.includes(status)) {
+            throw ApiError_1.ApiError.conflict(`Cannot export ${reportName}: ${scopeLabel} is ${status}. The payroll must be APPROVED or PAID before export. Complete submit, check and approval first.`);
+        }
+        const all = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id }).sort({ 'snapshot.employeeCode': 1 });
+        const records = siteKey ? all.filter((r) => siteIdOf(r.primarySite?.siteId) === siteKey) : all;
+        if (!records.length) {
+            throw ApiError_1.ApiError.badRequest(`No guard payroll records found for ${siteKey ? 'the selected site' : 'this payroll'} in ${run.periodKey}.`);
+        }
+        return { run, records, siteKey, status };
+    }
+    /** Export bank disbursement batch CSV for an approved run/site. */
+    static async exportBankDisbursement(runId, bankFilter, siteId) {
+        const { run, records, siteKey } = await this.exportContext(runId, 'bank payment instructions', siteId);
         const filtered = bankFilter && bankFilter !== 'ALL'
             ? records.filter((r) => (r.snapshot.bankName || '').toLowerCase().includes(bankFilter.toLowerCase()))
             : records;
+        if (!filtered.length) {
+            throw ApiError_1.ApiError.badRequest(`No approved guard payroll records match bank "${bankFilter}"${siteKey ? ' at the selected site' : ''} in ${run.periodKey}.`);
+        }
         const invalid = filtered.filter((r) => !r.snapshot.bankName?.trim() || !r.snapshot.accountNumber?.trim() || !Number.isFinite(r.netPay) || r.netPay < 0);
         if (invalid.length)
             throw ApiError_1.ApiError.badRequest(`Correct bank details or invalid payable amounts before exporting: ${invalid.map((r) => r.snapshot.employeeCode).join(', ')}`);
@@ -951,26 +1448,22 @@ class GuardPayrollRunService {
             `"Vital Security Guard Salary ${run.periodKey}"`,
         ]);
         return {
-            filename: `guard-bank-disbursement-${run.periodKey}${bankFilter ? `-${bankFilter}` : ''}.csv`,
+            filename: `guard-bank-disbursement-${run.periodKey}${siteKey ? `-site-${siteKey}` : ''}${bankFilter ? `-${bankFilter}` : ''}.csv`,
             csv: [headers.join(','), ...rows.map((row) => row.join(','))].join('\n'),
         };
     }
-    /**
-     * Statutory income tax schedule export — filtered by tax branch.
-     * Guards declare under the private-organization schedule (branch 'GUARD');
-     * office staff under the staff schedule ('STAFF').
-     */
-    static async exportTaxReport(runId, taxBranch) {
-        const run = await GuardPayrollRun_1.GuardPayrollRun.findById(runId);
-        if (!run)
-            throw ApiError_1.ApiError.notFound('Guard payroll run not found');
-        let records = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id }).sort({ 'snapshot.employeeCode': 1 });
-        if (taxBranch && !['GUARD', 'STAFF', 'ALL'].includes(taxBranch))
-            records = records.filter((r) => r.primarySite.taxCenter === taxBranch);
-        // Snapshot-only view of which payable rows the run contains, grouped by
-        // tax branch so per-branch exports stay self-describing.
+    /** Statutory income tax schedule export — approved run/site, optional tax center filter. */
+    static async exportTaxReport(runId, taxBranch, siteId) {
         if (taxBranch === 'STAFF')
             throw ApiError_1.ApiError.badRequest('Use Staff Payroll for the staff income tax report; this run contains guards only.');
+        const { run, records, siteKey } = await this.exportContext(runId, 'income tax report', siteId);
+        let scoped = records;
+        if (taxBranch && !['GUARD', 'ALL'].includes(taxBranch)) {
+            scoped = scoped.filter((r) => r.primarySite.taxCenter === taxBranch);
+        }
+        if (!scoped.length) {
+            throw ApiError_1.ApiError.badRequest(`No approved guard payroll records match tax center "${taxBranch}"${siteKey ? ' at the selected site' : ''} in ${run.periodKey}.`);
+        }
         const branchLabel = 'GUARD (Private Org Income Tax)';
         const headers = [
             'Tax Branch',
@@ -982,7 +1475,7 @@ class GuardPayrollRunService {
             'Tax Withheld (ETB)',
             'Period',
         ];
-        const rows = records.map((r) => [
+        const rows = scoped.map((r) => [
             `"${(r.primarySite.taxCenter || branchLabel).replace(/"/g, '""')}"`,
             r.snapshot.employeeCode || '',
             `"${(r.snapshot.fullName || '').replace(/"/g, '""')}"`,
@@ -993,24 +1486,22 @@ class GuardPayrollRunService {
             run.periodKey,
         ]);
         return {
-            filename: `guard-tax-declaration-${taxBranch || 'ALL'}-${run.periodKey}.csv`,
+            filename: `guard-tax-declaration-${taxBranch || 'ALL'}-${run.periodKey}${siteKey ? `-site-${siteKey}` : ''}.csv`,
             csv: [headers.join(','), ...rows.map((row) => row.join(','))].join('\n'),
         };
     }
-    /**
-     * Statutory pension schedule export — filtered by pension center.
-     * Centers mirror the tax branch split: private-organization guards remit
-     * via POESSA (Private Org), staff via their own scheme.
-     */
-    static async exportPensionReport(runId, pensionCenter) {
-        const run = await GuardPayrollRun_1.GuardPayrollRun.findById(runId);
-        if (!run)
-            throw ApiError_1.ApiError.notFound('Guard payroll run not found');
-        let records = await GuardPayrollRecord_1.GuardPayrollRecord.find({ runId: run._id }).sort({ 'snapshot.employeeCode': 1 });
-        if (pensionCenter && !['GUARD', 'STAFF', 'ALL'].includes(pensionCenter))
-            records = records.filter((r) => r.primarySite.pensionCenter === pensionCenter);
+    /** Statutory pension schedule export — approved run/site, optional pension center filter. */
+    static async exportPensionReport(runId, pensionCenter, siteId) {
         if (pensionCenter === 'STAFF')
             throw ApiError_1.ApiError.badRequest('Use Staff Payroll for the staff pension report; this run contains guards only.');
+        const { run, records, siteKey } = await this.exportContext(runId, 'pension report', siteId);
+        let scoped = records;
+        if (pensionCenter && !['GUARD', 'ALL'].includes(pensionCenter)) {
+            scoped = scoped.filter((r) => r.primarySite.pensionCenter === pensionCenter);
+        }
+        if (!scoped.length) {
+            throw ApiError_1.ApiError.badRequest(`No approved guard payroll records match pension center "${pensionCenter}"${siteKey ? ' at the selected site' : ''} in ${run.periodKey}.`);
+        }
         const centerLabel = 'POESSA Private Organization (Guards)';
         const headers = [
             'Pension Center',
@@ -1023,7 +1514,7 @@ class GuardPayrollRunService {
             'Total Pension Remittance (ETB)',
             'Period',
         ];
-        const rows = records.map((r) => [
+        const rows = scoped.map((r) => [
             `"${(r.primarySite.pensionCenter || centerLabel).replace(/"/g, '""')}"`,
             r.snapshot.employeeCode || '',
             `"${(r.snapshot.fullName || '').replace(/"/g, '""')}"`,
@@ -1035,7 +1526,7 @@ class GuardPayrollRunService {
             run.periodKey,
         ]);
         return {
-            filename: `guard-pension-${pensionCenter || 'ALL'}-${run.periodKey}.csv`,
+            filename: `guard-pension-${pensionCenter || 'ALL'}-${run.periodKey}${siteKey ? `-site-${siteKey}` : ''}.csv`,
             csv: [headers.join(','), ...rows.map((row) => row.join(','))].join('\n'),
         };
     }
@@ -1043,6 +1534,10 @@ class GuardPayrollRunService {
     static async getPayslip(recordId) {
         const record = await this.getRecord(recordId);
         const run = await GuardPayrollRun_1.GuardPayrollRun.findById(record.runId);
+        const liveEmployee = await Employee_1.Employee.findById(record.employeeId).select('firstName middleName lastName').lean();
+        const fullName = liveEmployee
+            ? [liveEmployee.firstName, liveEmployee.middleName, liveEmployee.lastName].filter(Boolean).join(' ').trim()
+            : '';
         const saved = record.toObject();
         return {
             company: {
@@ -1055,7 +1550,7 @@ class GuardPayrollRunService {
             employee: {
                 id: record.employeeId,
                 code: record.snapshot.employeeCode,
-                fullName: record.snapshot.fullName,
+                fullName: fullName || record.snapshot.fullName,
                 bankName: record.snapshot.bankName,
                 accountNumber: record.snapshot.accountNumber,
                 pensionEnrolled: record.snapshot.pensionEnrolled,
@@ -1095,13 +1590,13 @@ class GuardPayrollRunService {
             watermark: `VTL-SEC-${record._id.toString().slice(-8).toUpperCase()}`,
         };
     }
-    static async log(userId, action, run, auditCtx, reason) {
+    static async log(userId, action, run, auditCtx, reason, extra) {
         await AuditService_1.AuditService.log({
             userId,
             action,
             entity: 'GuardPayrollRun',
             entityId: run._id.toString(),
-            newValues: { periodKey: run.periodKey, status: run.status, guards: run.totals.guards, netPay: run.totals.netPay },
+            newValues: { periodKey: run.periodKey, status: run.status, guards: run.totals.guards, netPay: run.totals.netPay, ...(extra || {}) },
             reason,
             ipAddress: auditCtx?.ip,
             userAgent: auditCtx?.ua,

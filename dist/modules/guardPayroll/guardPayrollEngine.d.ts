@@ -28,9 +28,9 @@
  *
  *   Each site is calculated independently, then aggregated.
  *
- * PENSION (user rule 2026-10): primary-site normal pay + actual OT pay.
- * Each uses its own hourly rate; the fixed Sunday structural allocation is NOT
- * added again. Additional-site earnings and transport are excluded.
+ * PENSION: the primary site's scheduled basic salary (normal hourly rate ×
+ * the site's standard normal-hour divisor) is the base, even when fewer hours
+ * were worked. Additional-site earnings and transport are excluded.
  *
  * INCOME TAX (user rule 2026-10): every pay from the primary site (normal +
  * OT) and all additional sites, transport excluded — the
