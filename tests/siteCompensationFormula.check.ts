@@ -90,6 +90,14 @@ async function main() {
   const resolvedB = await SiteCompensationService.formulaFor(rowB);
   check('site without overrides resolves to pure global config', JSON.stringify(resolvedB) === JSON.stringify(GLOBAL));
 
+  // 5a. The rate list must keep the raw override separate from resolved values,
+  // so editing a site does not save the old global default as a site override.
+  await GuardPayrollConfigService.update({ basicHourlyDivisor: 192, userId });
+  const listedSiteB: any = (await SiteCompensationService.listAll({ siteId: siteBId }))[0];
+  check('listed rate exposes no saved divisor override', listedSiteB.formulaOverrides?.basicHourlyDivisor == null);
+  check('listed rate resolves the changed global divisor (192)', listedSiteB.formula.basicHourlyDivisor === 192);
+  await GuardPayrollConfigService.update({ basicHourlyDivisor: GLOBAL.basicHourlyDivisor, userId });
+
   // 6. Engine honours per-site formula.
   const siteCalc = computePrimarySite({ siteId: siteAId, compensationAmount: 8000, hours: { normalHours: 10, sundayHours: 0, otHours: 0 }, formula: { standardMonthlyHours: 200, transportMultiplier: 0.4 } }, GLOBAL);
   check('engine OT rate uses the per-site divisor (8000/200)', siteCalc.otRate === 40);
