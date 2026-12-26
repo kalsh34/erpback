@@ -37,7 +37,7 @@ import staffPayrollRoutes from './modules/staffPayroll/staffPayroll.routes';
 import guardPayrollRoutes from './modules/guardPayroll/guardPayroll.routes';
 import payrollCommonRoutes from './modules/payrollCommon/payrollCommon.routes';
 import inventoryStub from './modules/inventory/index';
-import salesCrmStub from './modules/sales-crm/index';
+import crmRoutes from './modules/sales-crm/index';
 import procurementStub from './modules/procurement/index';
 import manufacturingStub from './modules/manufacturing/index';
 import projectsStub from './modules/projects/index';
@@ -104,7 +104,6 @@ app.use('/api/guard-payroll', guardPayrollRoutes);
 app.use('/api/payroll-common', payrollCommonRoutes);
 
 app.use('/api/v2/inventory', inventoryStub);
-app.use('/api/v2/sales-crm', salesCrmStub);
 app.use('/api/v2/procurement', procurementStub);
 app.use('/api/v2/manufacturing', manufacturingStub);
 app.use('/api/v2/projects', projectsStub);
@@ -116,6 +115,9 @@ app.use('/api/marketing/companies', proformaCompanyRoutes);
 app.use('/api/marketing/sites', proformaSiteRoutes);
 app.use('/api/marketing/service-roles', serviceRoleRoutes);
 app.use('/api/marketing/proformas', proformaRoutes);
+
+// Sales & CRM — pipeline, clients, agents and the handoff to Operations.
+app.use('/api/crm', crmRoutes);
 
 // AI assistant — read-only natural-language questions over the ERP data.
 // Additive: removing this line (and the module folder) fully disables it.

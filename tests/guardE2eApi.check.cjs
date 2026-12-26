@@ -67,7 +67,7 @@ async function denied(name,method,route,status,body,auth){const r=await request(
  if(!assignments.some(a=>a.siteId._id===unrated._id))await api('POST','/guards/assign-site',{guardId:fixture.guards[0].id,siteId:unrated._id,effectiveFrom:'2027-01-01',role:'GUARD'});
  const additional={guardId:fixture.guards[0].id,siteId:unrated._id,normalHours:8,sundayHours:0};
  await api('POST','/attendance/monthly-sheet',{year:2027,month:1,entries:[...fixture.attendance,additional]});
- const missing=await api('POST','/guard-payroll/runs',{periodKey:'2027-01'});check('Missing additional-site rate blocks partial pay',missing.run.problems.some(p=>p.code==='NO_ADDITIONAL_SITE_COMPENSATION')&&!missing.records.some(r=>r.employeeId===fixture.guards[0].id));
+ const missing=await api('POST','/guard-payroll/runs',{periodKey:'2027-01'});check('Missing additional-site rate keeps primary pay and is reported',missing.run.problems.some(p=>p.code==='NO_ADDITIONAL_SITE_COMPENSATION')&&missing.records.some(r=>r.employeeId===fixture.guards[0].id&&!r.additionalSites.some(s=>s.siteId===unrated._id)));
  await denied('Missing additional-site rate blocks submission','POST',`/guard-payroll/runs/${missing.run._id}/submit`,400,{});
  const badEntry=await request('POST','/attendance/monthly-sheet',{year:2027,month:1,entries:[{...additional,normalHours:900}]});check('Excessive monthly hours rejected clearly',badEntry.status===207&&badEntry.data.failed[0].message.includes('744'));
  const overlap=await request('PUT',`/guards/site-assignment/${fixture.guards[0].assignments.find(a=>!a.isPrimary).id}/history`,{effectiveFrom:'2027-01-01',effectiveTo:null,isPrimary:true,reason:'TEST overlap rejection'});check('Second concurrent primary assignment rejected',overlap.status===409);

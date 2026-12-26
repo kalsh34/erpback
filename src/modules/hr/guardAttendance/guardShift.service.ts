@@ -8,6 +8,7 @@ import { Site } from '../../../models/Site';
 import { ApiError } from '../../../common/ApiError';
 import { ymdLocal } from '../../../common/dateUtils';
 import { GuardAttendanceService } from './guardAttendance.service';
+import { payrollTransaction } from '../../guardPayroll/payrollTransaction';
 import { NotificationService } from '../../notifications/notification.service';
 import { AttendanceSource, EmployeeCategory, EmployeeStatus, GuardAttendanceStatus } from '../../../types';
 
@@ -85,6 +86,22 @@ export class GuardShiftService {
   static async clockOut(userId: string): Promise<{ shift: IGuardShift; hours: number }> {
     const { guard } = await this.resolveGuard(userId);
 
+    // The attendance row and the shift must change together: if closing the shift
+    // failed after its hours were saved, a retry would add the same hours twice.
+    const { shift, hours } = await payrollTransaction(() => this.closeOpenShift(userId, guard._id as any));
+
+    const site = await Site.findById(shift.siteId).select('siteName siteCode');
+    const guardName = `${guard.firstName} ${guard.lastName}`;
+    await this.notifyManagers(
+      'Guard clocked out',
+      `${guardName} clocked out at ${site?.siteName || 'site'} — ${hours}h recorded.`,
+      '/attendance',
+      'SUCCESS'
+    );
+    return { shift, hours };
+  }
+
+  private static async closeOpenShift(userId: string, guardId: string): Promise<{ shift: IGuardShift; hours: number }> {
     const shift = await GuardShift.findOne({ guardUserId: userId, status: 'OPEN' });
     if (!shift) throw ApiError.badRequest('No open shift — clock in first');
 
@@ -95,15 +112,29 @@ export class GuardShiftService {
     }
 
     // Push the real hours into the daily attendance row payroll consumes.
-    // If HR/ops already entered an estimate for this guard+site+day, the row is
-    // updated (previous value kept in changeHistory, source SELF_CLOCK).
+    // There is ONE row per guard+site+day, so a second shift on the same day must
+    // ADD to the hours an earlier shift put there. A row no shift contributed to
+    // is an HR/ops estimate: the clocked hours replace it (previous value kept in
+    // changeHistory).
+    const dayRow = await GuardAttendanceRecord.findOne({
+      guardId,
+      siteId: shift.siteId,
+      date: shift.date,
+      status: GuardAttendanceStatus.ACTIVE,
+    });
+    const hasEarlierShift = !!dayRow && !!(await GuardShift.exists({
+      employeeId: guardId,
+      status: 'CLOSED',
+      attendanceRecordId: dayRow._id,
+    }));
+    const clockNote = `Self clock ${shift.clockInAt.toISOString()} → ${now.toISOString()}`;
     const { record } = await GuardAttendanceService.saveEntry({
       siteId: (shift.siteId as any).toString(),
       date: shift.date,
       entry: {
-        guardId: (guard._id as any).toString(),
-        hoursWorked: hours,
-        notes: `Self clock ${shift.clockInAt.toISOString()} → ${now.toISOString()}`,
+        guardId: guardId.toString(),
+        hoursWorked: hasEarlierShift ? round2(dayRow!.hoursWorked + hours) : hours,
+        notes: hasEarlierShift && dayRow!.notes ? `${dayRow!.notes}; ${clockNote}` : clockNote,
       },
       userId,
       source: AttendanceSource.SELF_CLOCK,
@@ -114,15 +145,6 @@ export class GuardShiftService {
     shift.status = 'CLOSED';
     shift.attendanceRecordId = record._id as any;
     await shift.save();
-
-    const site = await Site.findById(shift.siteId).select('siteName siteCode');
-    const guardName = `${guard.firstName} ${guard.lastName}`;
-    await this.notifyManagers(
-      'Guard clocked out',
-      `${guardName} clocked out at ${site?.siteName || 'site'} — ${hours}h recorded.`,
-      '/attendance',
-      'SUCCESS'
-    );
     return { shift, hours };
   }
 

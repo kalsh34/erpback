@@ -781,10 +781,15 @@ export class SiteCompensationService {
       if (existing) {
         // One tier can be stored under two names when old 'GUARD' rows were never
         // replaced. Rows arrive newest first, so keep the newer one and ignore the
-        // legacy alias instead of stopping the whole payroll.
+        // legacy alias instead of stopping the whole payroll. That only holds for
+        // rows in force at the SAME time: a legacy row that ended before the newer
+        // one starts is a real mid-month rate change, which must never be priced
+        // for the whole month at one of the two rates.
         const isLegacy = (value: unknown) => String(value) === LEGACY_GUARD_ROLE;
-        if (isLegacy(row.role) || isLegacy(existing.role)) continue;
-        throw ApiError.badRequest(`Site ${row.siteId} has multiple ${tierLabel(role)} rows in this payroll month. Resolve overlapping history or use segmented payroll for a mid-month rate change; no rate was selected arbitrarily.`);
+        const overlaps = !row.effectiveTo || ymd(row.effectiveTo) >= ymd(existing.effectiveFrom);
+        if (overlaps && (isLegacy(row.role) || isLegacy(existing.role))) continue;
+        const site = await Site.findById(row.siteId).select('siteName').lean();
+        throw ApiError.badRequest(`Site ${site?.siteName || row.siteId} has multiple ${tierLabel(role)} rows in this payroll month. Resolve overlapping history or use segmented payroll for a mid-month rate change; no rate was selected arbitrarily.`);
       }
       result.set(key, row);
     }

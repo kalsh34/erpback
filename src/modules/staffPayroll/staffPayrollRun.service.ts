@@ -15,6 +15,12 @@ interface AuditCtx { ip?: string; ua?: string }
 
 const EDITABLE_STATUSES = [PayrollRecordStatus.DRAFT, PayrollRecordStatus.CALCULATED, PayrollRecordStatus.RETURNED];
 
+/** Notice only: listed on the run, but does not block submission. */
+const LEFT_DURING_MONTH = 'LEFT_DURING_MONTH';
+
+/** Calendar day in Ethiopia (UTC+3) as YYYY-MM-DD. */
+const localDay = (date: Date) => new Date(date.getTime() + 3 * 3_600_000).toISOString().slice(0, 10);
+
 function monthWindow(periodKey: string) {
   if (!/^\d{4}-\d{2}$/.test(periodKey)) throw ApiError.badRequest('periodKey must be in YYYY-MM format');
   const [year, month] = periodKey.split('-').map(Number);
@@ -65,10 +71,21 @@ export class StaffPayrollRunService {
     ]);
     const taxBrackets = taxTable?.brackets?.length ? taxTable.brackets : [];
 
-    const employees = await Employee.find({
+    // Status is today's, not the month's: someone who left AFTER this month still
+    // worked it and must be paid, so terminated staff are matched by leaving date.
+    const firstDay = `${periodKey}-01`;
+    const lastDay = end.toISOString().slice(0, 10);
+    const candidates = await Employee.find({
       category: EmployeeCategory.OFFICE_STAFF,
-      status: { $in: [EmployeeStatus.ACTIVE, EmployeeStatus.CONTRACTED] },
+      $or: [
+        { status: { $in: [EmployeeStatus.ACTIVE, EmployeeStatus.CONTRACTED] } },
+        { status: EmployeeStatus.TERMINATED, terminationDate: { $gte: new Date(start.getTime() - 3 * 3_600_000) } },
+      ],
     }).sort({ employeeCode: 1 });
+    const isLeaver = (e: { status: EmployeeStatus }) => e.status === EmployeeStatus.TERMINATED;
+    const leftMidMonth = candidates.filter((e) => isLeaver(e) && localDay(e.terminationDate!) >= firstDay && localDay(e.terminationDate!) < lastDay);
+    const employees = candidates.filter((e) => !leftMidMonth.includes(e));
+    const leaverIds = employees.filter(isLeaver).map((e) => e._id);
 
     const employeeIds = employees.map((e) => e._id);
 
@@ -76,9 +93,12 @@ export class StaffPayrollRunService {
     const [contracts, otEntries, bonusEntries, deductionsMap] = await Promise.all([
       Contract.find({
         employeeId: { $in: employeeIds },
-        status: 'ACTIVE',
         contractStartDate: { $lte: end },
-        $or: [{ contractEndDate: null }, { contractEndDate: { $exists: false } }, { contractEndDate: { $gte: start } }],
+        $and: [
+          // A leaver's contract may have been closed since; it still priced this month.
+          { $or: [{ status: 'ACTIVE' }, { employeeId: { $in: leaverIds } }] },
+          { $or: [{ contractEndDate: null }, { contractEndDate: { $exists: false } }, { contractEndDate: { $gte: start } }] },
+        ],
       }).sort({ contractStartDate: -1 }),
       StaffOvertimeEntry.find({ employeeId: { $in: employeeIds }, periodKey, status: DeductionStatus.ACTIVE }),
       StaffBonus.find({ employeeId: { $in: employeeIds }, periodKey, status: DeductionStatus.ACTIVE }),
@@ -117,9 +137,26 @@ export class StaffPayrollRunService {
     const problems: IStaffPayrollRun['problems'] = [];
     const recordDocs: any[] = [];
 
+    for (const employee of leftMidMonth) {
+      const employeeName = `${employee.firstName} ${employee.lastName}`.trim();
+      problems.push({
+        employeeId: employee._id,
+        employeeCode: employee.employeeCode,
+        employeeName,
+        code: LEFT_DURING_MONTH,
+        message: `${employeeName} (${employee.employeeCode}) left on ${localDay(employee.terminationDate!)} and is NOT included — staff payroll pays full months only. Pay the days worked separately.`,
+      });
+    }
+
     for (const employee of employees) {
       const key = employee._id.toString();
-      const employeeContracts = contractsByEmployee.get(key) || [];
+      let employeeContracts = contractsByEmployee.get(key) || [];
+      if (isLeaver(employee)) {
+        // No contract covering the month means they were not employed in it.
+        if (employeeContracts.length === 0) continue;
+        const active = employeeContracts.filter((c) => c.status === 'ACTIVE');
+        employeeContracts = active.length ? active : employeeContracts.slice(0, 1);
+      }
       const employeeName = `${employee.firstName} ${employee.lastName}`.trim();
 
       if (employeeContracts.length === 0) {
@@ -314,8 +351,9 @@ export class StaffPayrollRunService {
   static async submit(runId: string, userId: string, auditCtx?: AuditCtx) {
     const run = await this.loadRun(runId);
     this.assertStatus(run, [PayrollRecordStatus.CALCULATED], 'submit');
-    if (run.problems.length > 0) {
-      throw ApiError.badRequest(`Resolve ${run.problems.length} payroll problem(s) before submitting.`);
+    const blocking = run.problems.filter((p) => p.code !== LEFT_DURING_MONTH);
+    if (blocking.length > 0) {
+      throw ApiError.badRequest(`Resolve ${blocking.length} payroll problem(s) before submitting.`);
     }
     run.status = PayrollRecordStatus.SUBMITTED;
     run.submittedBy = userId as any;

@@ -7,12 +7,14 @@ import { registerHRPermissions } from './modules/hr/permissions/hr.permissions';
 import { registerPayrollPermissions } from './modules/hr/permissions/payroll.permissions';
 import { registerCorePermissions } from './core/permissions/core.permissions';
 import { registerFleetPermissions } from './modules/fleet/fleet.permissions';
+import { registerCrmPermissions, startCrm } from './modules/sales-crm/crm.setup';
 
 const registerAllPermissions = () => {
   registerCorePermissions();
   registerHRPermissions();
   registerPayrollPermissions();
   registerFleetPermissions();
+  registerCrmPermissions();
   console.log('[PERMISSIONS] All module permissions registered');
 };
 
@@ -22,6 +24,7 @@ const start = async () => {
     await ensureDefaultAdmin();
     await ensureCompensationIndexes();
     registerAllPermissions();
+    startCrm();
     app.listen(config.port, () => {
       console.log(`[SERVER] Running on port ${config.port} in ${config.nodeEnv} mode`);
     });

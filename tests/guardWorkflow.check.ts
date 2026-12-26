@@ -82,7 +82,8 @@ async function main() {
   const dupIds: string[] = [];
   const survivors: typeof rateRows = [];
   for (const rate of rateRows) {
-    const key = rate.siteId.toString();
+    // One rate per site AND post; old 'GUARD' rows belong to the male tier.
+    const key = `${rate.siteId}:${String(rate.role) === 'GUARD' ? 'GUARD_MALE' : rate.role}`;
     if (seenRates.has(key)) dupIds.push((rate._id as mongoose.Types.ObjectId).toString());
     else { seenRates.add(key); survivors.push(rate); }
   }
@@ -109,10 +110,12 @@ async function main() {
     check(`primary hours ${record.snapshot.employeeCode}`, [p.normalHours, p.sundayHours, p.otHours], [inputHours?.normalHours || 0, inputHours?.sundayHours || 0, inputHours?.otHours || 0]);
     const ot = Math.round(p.compensationAmount / p.standardMonthlyHours * 10000) / 10000;
     const structural = r2(ot * p.sundayStructuralHours);
-    const remaining = r2(p.compensationAmount - structural);
-    const transport = r2(remaining * p.transportPercent / 100);
-    const basic = r2(remaining - transport);
+    const basic = r2(p.compensationAmount - structural);
     const hourly = Math.round(basic / p.basicHourlyDivisor * 10000) / 10000;
+    // Transport is paid ON TOP: a fixed monthly amount, or per normal hour worked.
+    const transport = p.transportMode === 'FIXED'
+      ? r2(p.transportFixedAmount || 0)
+      : r2(p.normalHours * (Math.round(hourly * p.transportMultiplier * 10000) / 10000));
     const normalPay = r2(p.normalHours * hourly);
     const additional = r2(record.additionalSites.reduce((n, s) => {
       const ownOT = Math.round(s.compensationAmount / p.standardMonthlyHours * 10000) / 10000;
@@ -148,7 +151,7 @@ async function main() {
   await rejects('staff pension relabel rejected', () => Payroll.exportPensionReport(initial.run._id.toString(), 'STAFF'));
 
   const guard = initial.records[0];
-  const primary = await PrimarySiteAssignment.findOne({ guardId: guard.employeeId, isPrimary: true }); assert.ok(primary);
+  const primary = await PrimarySiteAssignment.findOne({ guardId: guard.employeeId, isPrimary: true, isCurrent: true }); assert.ok(primary);
   const duplicate = await PrimarySiteAssignment.create({ ...primary.toObject(), _id: new mongoose.Types.ObjectId() });
   const conflict = await Payroll.calculate(period, userId);
   check('true duplicate produces one blocking guard problem', conflict.run.problems.filter((p) => p.employeeId.toString() === guard.employeeId.toString() && p.code === 'MULTIPLE_PRIMARY_SITES').length, 1);
@@ -177,7 +180,10 @@ async function main() {
   await GuardSiteCompensation.deleteMany({ siteId: otherSite._id });
   const missing = await Payroll.calculate(period, userId);
   check('missing additional rate is recorded', missing.run.problems.some((p) => p.employeeId.toString() === guard.employeeId.toString() && p.code === 'NO_ADDITIONAL_SITE_COMPENSATION'), true);
-  check('missing additional rate does not yield partial pay', missing.records.some((r) => r.employeeId.toString() === guard.employeeId.toString()), false);
+  const unpaidRecord = missing.records.find((r) => r.employeeId.toString() === guard.employeeId.toString());
+  check('missing additional rate keeps the guard\'s primary-site pay', !!unpaidRecord, true);
+  check('missing additional rate pays nothing for that site', unpaidRecord!.additionalSites.some((s) => s.siteId.toString() === otherSite._id.toString()), false);
+  await rejects('missing additional rate blocks submission', () => Payroll.submit(missing.run._id.toString(), userId));
   if (compensations.length) await GuardSiteCompensation.insertMany(compensations.map((c) => c.toObject()));
   await GuardAttendanceRecord.deleteOne({ guardId: guard.employeeId, siteId: otherSite._id, date: '2026-10-04' });
   let final = await Payroll.calculate(period, userId);
@@ -191,9 +197,14 @@ async function main() {
     // Skipped guards do not block submission (Partial badge design); submit
     // succeeds with the blockers preserved, then RETURN so the isolated repair
     // cycle below can recalculate from an editable status.
-    const partial2 = await Payroll.submit(final.run._id.toString(), userId);
-    check('partial submit with source blockers succeeds', partial2.run.problems.length > 0, true);
-    await Payroll.returnForCorrection(final.run._id.toString(), 'Isolated repair before recalculation', userId);
+    // Unpaid additional-site hours are the exception: they do block submission.
+    if (final.run.problems.some((p) => p.code === 'NO_ADDITIONAL_SITE_COMPENSATION')) {
+      await rejects('source data with unpaid additional sites cannot be submitted', () => Payroll.submit(final.run._id.toString(), userId));
+    } else {
+      const partial2 = await Payroll.submit(final.run._id.toString(), userId);
+      check('partial submit with source blockers succeeds', partial2.run.problems.length > 0, true);
+      await Payroll.returnForCorrection(final.run._id.toString(), 'Isolated repair before recalculation', userId);
+    }
     const siteIds = new Set((await Hours.getPayrollHours(2026, 10)).guards.flatMap((g) => g.sites.map((s) => s.siteId)));
     for (const siteId of siteIds) {
       if (!await GuardSiteCompensation.exists({ siteId })) {
@@ -239,15 +250,17 @@ async function main() {
   check('repeat export deterministic (not execution)', (await Payroll.exportBankDisbursement(runId)).csv, bank.csv);
   const taxReport = await Payroll.exportTaxReport(runId);
   const pensionReport = await Payroll.exportPensionReport(runId);
-  const taxRows = taxReport.csv.split('\n').slice(1).map((line) => line.split(','));
-  const pensionRows = pensionReport.csv.split('\n').slice(1).map((line) => line.split(','));
+  // Commas inside quoted fields (names, tax centers) are not separators.
+  const csvFields = (line: string) => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+  const taxRows = taxReport.csv.split('\n').slice(1).map(csvFields);
+  const pensionRows = pensionReport.csv.split('\n').slice(1).map(csvFields);
   check('tax center sum', r2(taxRows.reduce((n, row) => n + Number(row[6]), 0)), approved.run.totals.incomeTax);
   check('pension center employee sum', r2(pensionRows.reduce((n, row) => n + Number(row[5]), 0)), approved.run.totals.employeePension);
   check('pension center employer sum', r2(pensionRows.reduce((n, row) => n + Number(row[6]), 0)), approved.run.totals.employerPension);
-  const snapshotBefore = (await Payroll.getRun(runId)).records.map((r) => r.toObject());
+  const snapshotBefore = JSON.parse(JSON.stringify((await Payroll.getRun(runId)).records));
   await GuardSiteCompensation.updateMany({}, { $inc: { compensationAmount: 123 } });
   await Contract.updateMany({}, { $inc: { wage: 456 } });
-  check('financial snapshots unchanged after source rate/contract edits', (await Payroll.getRun(runId)).records.map((r) => r.toObject()), snapshotBefore);
+  check('financial snapshots unchanged after source rate/contract edits', JSON.parse(JSON.stringify((await Payroll.getRun(runId)).records)), snapshotBefore);
   await rejects('payment requires confirmed reference', () => Payroll.markPaid(runId, '', userId));
   // This is a manual status transition in an isolated DB, NOT a bank payment.
   await Payroll.markPaid(runId, 'ISOLATED-STATUS-TEST-NO-BANK-EXECUTION', userId);
@@ -255,11 +268,11 @@ async function main() {
   await rejects('paid run cannot return', () => Payroll.returnForCorrection(runId, 'isolated', userId));
   // Isolated additional edge cases, preserving the finalized October run.
   // September sits before the October tax table, so cover the September table with the same isolated brackets (not a legal rate claim).
-  const taxCfg = await mongoose.connection.db!.collection('taxbrackets').findOne({});
+  const taxCfg = await mongoose.connection.db!.collection('taxbrackets').findOne({ kind: 'GUARD' });
   if (taxCfg) {
     await mongoose.connection.db!.collection('taxbrackets').insertOne({ ...taxCfg, _id: new mongoose.Types.ObjectId(), effectiveFrom: new Date('2026-01-01'), effectiveTo: new Date('2026-09-30'), name: 'ISOLATED September cover for edge cases' });
   }
-  const pensionCfg = await mongoose.connection.db!.collection('pensionrules').findOne({});
+  const pensionCfg = await mongoose.connection.db!.collection('pensionrules').findOne({ kind: 'GUARD' });
   if (pensionCfg) {
     await mongoose.connection.db!.collection('pensionrules').insertOne({ ...pensionCfg, _id: new mongoose.Types.ObjectId(), effectiveFrom: new Date('2026-01-01'), effectiveTo: new Date('2026-09-30'), name: 'ISOLATED September pension cover' });
   }

@@ -1,2 +1,1 @@
-import { createStubRouter } from '../stubRouter';
-export default createStubRouter('Sales & CRM');
+export { default } from './crm.routes';

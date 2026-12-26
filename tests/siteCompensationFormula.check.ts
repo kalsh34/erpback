@@ -305,6 +305,21 @@ async function main() {
   check('payroll engine reads divisor from the saved Mongoose formula document', fetchedCalc.primary.basicHourlyDivisor === 192 && fetchedCalc.primary.basicSalary === 10800, JSON.stringify({ divisor: fetchedCalc.primary.basicHourlyDivisor, basic: fetchedCalc.primary.basicSalary }));
   check('MANUAL pension base uses 56.25 × 192, not × 208', fetchedCalc.pensionBase === 10800 && fetchedCalc.employeePension === 756, JSON.stringify({ base: fetchedCalc.pensionBase, employee: fetchedCalc.employeePension }));
 
+  // 9. Old 'GUARD' rows share the male tier. A mid-month raise on one is a real
+  // rate change and must be refused; a leftover overlapping row is ignored.
+  const legacySite = await Site.create({ siteName: `Legacy Site ${stamp}`, siteCode: `LG${stamp}`, location: 'Addis Ababa', siteType: SiteType.COMMERCIAL, status: SiteStatus.ACTIVE, radiusMeters: 100, agreedManpower: 1, actualManpower: 1 });
+  const legacyId = String(legacySite._id);
+  const legacyRow = await GuardSiteCompensation.collection.insertOne({ siteId: legacySite._id, role: 'GUARD', compensationAmount: 12000, effectiveFrom: new Date('2026-01-01'), effectiveTo: null, isCurrent: true } as any);
+  await createTx({ siteId: legacyId, compensationAmount: 18000, effectiveFrom: '2026-03-16', userId });
+  const month = (m: number) => [new Date(Date.UTC(2026, m - 1, 1)), new Date(Date.UTC(2026, m, 0, 23, 59, 59, 999))] as const;
+  const rateIn = async (m: number) => (await SiteCompensationService.getForSites([legacyId], ...month(m))).get(compensationKey(legacyId, 'GUARD_MALE'))?.compensationAmount;
+  const midMonth = await rateIn(3).then(() => '', (e: Error) => e.message);
+  check('mid-month raise on an old GUARD rate is refused, naming the site', midMonth.includes('Legacy Site'), midMonth);
+  check('month before the raise uses the old rate', (await rateIn(2)) === 12000);
+  check('month after the raise uses the new rate', (await rateIn(4)) === 18000);
+  await GuardSiteCompensation.collection.updateOne({ _id: legacyRow.insertedId }, { $set: { effectiveTo: null } });
+  check('a leftover overlapping GUARD row is still ignored', (await rateIn(4)) === 18000);
+
   await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
   console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);

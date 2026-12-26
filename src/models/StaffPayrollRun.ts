@@ -16,7 +16,7 @@ export interface IStaffPayrollProblem {
   employeeId: mongoose.Types.ObjectId;
   employeeCode: string;
   employeeName: string;
-  code: 'NO_ACTIVE_CONTRACT' | 'MULTIPLE_ACTIVE_CONTRACTS';
+  code: 'NO_ACTIVE_CONTRACT' | 'MULTIPLE_ACTIVE_CONTRACTS' | 'LEFT_DURING_MONTH';
   message: string;
 }
 
@@ -63,7 +63,7 @@ const staffPayrollRunSchema = new Schema<IStaffPayrollRun>(
         employeeId: { type: Schema.Types.ObjectId, ref: 'Employee' },
         employeeCode: String,
         employeeName: String,
-        code: { type: String, enum: ['NO_ACTIVE_CONTRACT', 'MULTIPLE_ACTIVE_CONTRACTS'] },
+        code: { type: String, enum: ['NO_ACTIVE_CONTRACT', 'MULTIPLE_ACTIVE_CONTRACTS', 'LEFT_DURING_MONTH'] },
         message: String,
       },
     ],

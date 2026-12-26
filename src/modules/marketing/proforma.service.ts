@@ -19,6 +19,7 @@ import { CompanyStatus } from '../../types';
 import { ApiError } from '../../common/ApiError';
 import { AuditLog } from '../../models/AuditLog';
 import type { MarketingCtx } from './company.service';
+import { eventBus } from '../../core/events/EventBus';
 
 const MAX_ITEMS = 50;
 
@@ -332,6 +333,7 @@ export class ProformaService {
     await proforma.save();
 
     await ProformaService.audit(ctx, 'PROFORMA_ISSUE', proforma, { status: ProformaStatus.DRAFT });
+    void eventBus.emit('marketing.proforma.status', { proformaId: proforma._id, status: proforma.status }, ctx.userId);
     return proforma;
   }
 
@@ -356,6 +358,7 @@ export class ProformaService {
     await proforma.save();
 
     await ProformaService.audit(ctx, `PROFORMA_${next}`, proforma, { status: oldStatus });
+    void eventBus.emit('marketing.proforma.status', { proformaId: proforma._id, status: next }, ctx.userId);
     return proforma;
   }
 

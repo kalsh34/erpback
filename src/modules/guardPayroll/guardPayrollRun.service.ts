@@ -36,6 +36,20 @@ export interface CalculateOptions {
 
 const EDITABLE_STATUSES = [PayrollRecordStatus.DRAFT, PayrollRecordStatus.CALCULATED, PayrollRecordStatus.RETURNED];
 const APPROVED_EXPORT_STATUSES = [PayrollRecordStatus.APPROVED, PayrollRecordStatus.PAID];
+/** The guard worked an extra site that has no rate: paid for the rest, but the run cannot be submitted. */
+const UNPAID_SITE_CODE = 'NO_ADDITIONAL_SITE_COMPENSATION';
+
+/** Refuse to submit while any guard has worked hours that nothing prices. */
+function assertNoUnpaidSites(problems: IGuardPayrollProblem[]) {
+  const unpaid = problems.filter((p) => p.code === UNPAID_SITE_CODE);
+  if (!unpaid.length) return;
+  const names = [...new Set(unpaid.map((p) => p.guardName || p.employeeCode || 'Unknown guard'))];
+  const listed = names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');
+  throw ApiError.badRequest(
+    `Cannot submit: hours at an additional site have no rate for ${listed}. Configure the missing site rate, then recalculate.`
+  );
+}
+
 const ZERO_HOURS: SiteHoursBuckets = { normalHours: 0, sundayHours: 0, otHours: 0 };
 
 type RunTotals = IGuardPayrollRun['totals'];
@@ -255,8 +269,11 @@ export class GuardPayrollRunService {
     }
 
     // Existing records: 'remaining' mode must never touch or duplicate them.
+    // Exception: a record with unpaid additional-site hours is incomplete, so it
+    // is calculated again (otherwise its problem would be dropped unresolved).
+    const incompleteIds = new Set(run.problems.filter((p) => p.code === UNPAID_SITE_CODE).map((p) => String(p.employeeId)));
     const existingRecords = await GuardPayrollRecord.find({ runId: run._id }).select('employeeId').lean();
-    const existingIds = new Set(existingRecords.map((r) => String(r.employeeId)));
+    const existingIds = new Set(existingRecords.map((r) => String(r.employeeId)).filter((id) => !incompleteIds.has(id)));
 
     const relevantSiteIds = new Set<string>();
     for (const a of assignments) {
@@ -354,7 +371,6 @@ export class GuardPayrollRunService {
       const additionalSites: { siteId: string; role: CompensationRole; compensationAmount: number; formula?: ISiteFormulaOverride; rateMode?: RateMode; rates?: ISiteDirectRates | null; hours: SiteHoursBuckets }[] = [];
       const warnings2: IGuardPayrollRun['problems'] = [];
 
-      let missingCompForAdditional = false;
       // Sources for billable additional sites: hours actually worked at any
       // non-primary site, PLUS current secondary assignments (even with 0 h).
       const secondaryEntries = [
@@ -387,17 +403,15 @@ export class GuardPayrollRunService {
           siteEntry.siteId
         );
         if (!entryTier.compensation || !entryTier.role) {
-          // Warn but keep the guard: they still have a primary-site record to
-          // pay. Previously this dropped the ENTIRE record and, since submit
-          // blocks on any problem, left the whole run stuck with no way to see
-          // the guard's pay at all.
-          missingCompForAdditional = true;
+          // Keep the guard: the primary site and any priced sites are still
+          // calculated. Submission is refused until this rate exists
+          // (assertNoUnpaidSites), so the hours can never go unpaid silently.
           warnings2.push({
             employeeId: guard._id,
             employeeCode: guard.employeeCode,
             guardName,
-            code: 'NO_ADDITIONAL_SITE_COMPENSATION',
-            message: `No rate for additional site "${siteMeta.get(siteEntry.siteId)?.siteName || siteEntry.siteId}" — hours at this site are NOT paid. Configure the rate, then recalculate.`,
+            code: UNPAID_SITE_CODE,
+            message: `No rate for additional site "${siteMeta.get(siteEntry.siteId)?.siteName || siteEntry.siteId}" — hours at this site are NOT paid yet, and payroll cannot be submitted. Configure the rate, then recalculate.`,
           });
           continue;
         }
@@ -422,7 +436,6 @@ export class GuardPayrollRunService {
         });
       }
       guardWarnings.push(...warnings2);
-      if (missingCompForAdditional) continue;
       if (primaryTier.warning) warnings2.push({
         employeeId: guard._id,
         employeeCode: guard.employeeCode,
@@ -530,16 +543,24 @@ export class GuardPayrollRunService {
     }
 
     // Atomically wipe previous calculation (only within the scope) and insert
-    // all calculated records in bulk. 'remaining' never deletes: it only adds.
+    // all calculated records in bulk. 'remaining' only adds, or replaces
+    // records that were left incomplete by a missing additional-site rate.
     if (mode === 'full') {
       await GuardPayrollRecord.deleteMany(scopeSiteIds.size ? { runId: run._id, employeeId: { $in: scopedGuards.map((g) => g._id) } } : { runId: run._id });
+    } else if (incompleteIds.size) {
+      // Replace only the incomplete records of guards in this pass.
+      await GuardPayrollRecord.deleteMany({ runId: run._id, employeeId: { $in: scopedGuards.map((g) => g._id).filter((id) => incompleteIds.has(String(id))) } });
     }
     const records = recordDocs.length > 0 ? await GuardPayrollRecord.insertMany(recordDocs, { ordered: false }) : [];
 
     // Merge problems: per-scope results replace prior problems for scoped
     // guards; other sites' previously recorded problems are preserved.
     const scopedIds = new Set(scopedGuards.map((g) => String(g._id)));
-    const preservedProblems = run.problems.filter((p) => !scopedIds.has(String(p.employeeId)));
+    // A full recalculation of every site starts clean, so a guard who has left
+    // cannot keep an old problem on the run and block its submission.
+    const preservedProblems = scopeSiteIds.size || mode === 'remaining'
+      ? run.problems.filter((p) => !scopedIds.has(String(p.employeeId)))
+      : [];
 
     // Totals always reflect the whole monthly run (all records, not just this pass).
     const allRecords: any[] = await GuardPayrollRecord.find({ runId: run._id })
@@ -1169,8 +1190,8 @@ export class GuardPayrollRunService {
     if (requestedSite) {
       const workflow = await this.resolveSiteWorkflow(run, requestedSite, 'submit');
       this.assertStatus(workflow, [PayrollRecordStatus.CALCULATED], 'submit', 'site payroll');
-      // Per-guard blockers are the saved skipped list; they do not block a partial run.
-      workflow.problems = workflow.problems.filter((p) => !String(p.code).startsWith('NO_ADDITIONAL_SITE_COMPENSATION')) as IGuardPayrollProblem[];
+      // Skipped guards do not block a partial run, but unpaid hours do.
+      assertNoUnpaidSites(workflow.problems);
       if (!workflow.totals.guards) throw ApiError.badRequest('No guard payroll records to submit for this site. Complete setup and attendance, then calculate this site.');
       const currentFingerprint = await this.inputFingerprint(run.periodKey, [requestedSite]);
       if (!workflow.inputFingerprint || workflow.inputFingerprint !== currentFingerprint) {
@@ -1190,7 +1211,7 @@ export class GuardPayrollRunService {
       throw ApiError.conflict('This payroll month uses separate site workflows. Select a site to submit.');
     }
     this.assertStatus(run, [PayrollRecordStatus.CALCULATED], 'submit');
-    run.problems = run.problems.filter((p) => !String(p.code).startsWith('NO_ADDITIONAL_SITE_COMPENSATION')) as IGuardPayrollRun['problems'];
+    assertNoUnpaidSites(run.problems);
     if (!run.totals.guards) throw ApiError.badRequest('No guard payroll records to submit. Complete setup and attendance, then calculate payroll.');
     if (!run.inputFingerprint || run.inputFingerprint !== await this.inputFingerprint(run.periodKey)) {
       throw ApiError.conflict('Payroll inputs changed since calculation. Review attendance, assignments, rates and deductions, then recalculate before submitting.');

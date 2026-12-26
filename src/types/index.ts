@@ -311,6 +311,12 @@ export const PERMISSIONS = {
   // AI assistant — read-only natural-language questions over the ERP data.
   // No existing route checks this value, so adding it cannot widen access.
   ASSISTANT_USE: 'assistant.use',
+
+  // Sales & CRM. crm.manage (settings, merge, archive) is a role default only:
+  // it is deliberately NOT part of the `crm` module bundle.
+  CRM_READ: 'crm.read',
+  CRM_WRITE: 'crm.write',
+  CRM_MANAGE: 'crm.manage',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -444,6 +450,11 @@ export const MODULE_ACCESS: { key: string; label: string; permissions: Permissio
       PERMISSIONS.SERVICE_READ,
       PERMISSIONS.SERVICE_MANAGE,
     ],
+  },
+  {
+    key: 'crm',
+    label: 'Sales & CRM',
+    permissions: [PERMISSIONS.CRM_READ, PERMISSIONS.CRM_WRITE],
   },
   {
     key: 'assistant',
@@ -785,6 +796,8 @@ export const ROLE_MANDATORY_DENIES: Partial<Record<UserRole, Permission[]>> = {
     PERMISSIONS.SERVICE_MANAGE,
     PERMISSIONS.PROFORMA_ISSUE,
     PERMISSIONS.PROFORMA_DISCOUNT,
+    PERMISSIONS.CRM_WRITE,
+    PERMISSIONS.CRM_MANAGE,
   ],
 };
 

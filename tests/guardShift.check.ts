@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { GuardShiftService } from '../src/modules/hr/guardAttendance/guardShift.service';
 import { GuardShift } from '../src/models/GuardShift';
+import { GuardAttendanceRecord } from '../src/models/GuardAttendanceRecord';
 import { GuardPatrolScan } from '../src/models/GuardPatrolScan';
 import { PrimarySiteAssignment } from '../src/models/PrimarySiteAssignment';
 import { Employee } from '../src/models/Employee';
@@ -104,6 +105,37 @@ async function main() {
   assert.equal(activity.shifts.length, 1);
   assert.equal(activity.patrols.length, 1);
   console.log('PASS ERP activity view lists the shift and patrol for the site/day');
+
+  // A second shift on the same day must ADD to the day's hours, not replace them.
+  const dayRow = () => GuardAttendanceRecord.findOne({ guardId: guard._id, siteId: site._id, date: shift.date, status: 'ACTIVE' });
+  const workShift = async (h: number) => {
+    const s = await GuardShiftService.clockIn(userId, siteId);
+    await GuardShift.updateOne({ _id: s._id }, { $set: { clockInAt: new Date(Date.now() - h * 3_600_000), date: shift.date } });
+    return GuardShiftService.clockOut(userId);
+  };
+  const near = (actual: number | undefined, expected: number, label: string) => {
+    assert.ok(actual !== undefined && Math.abs(actual - expected) <= 0.03, `${label}: ${actual}h, expected ${expected}h`);
+    console.log(`PASS ${label}`);
+  };
+  const second = await workShift(3);
+  near(second.hours, 3, 'second shift reports its own hours');
+  near((await dayRow())?.hoursWorked, 5, 'second shift adds to the hours of the first (2h + 3h)');
+
+  // An HR correction made between shifts is kept and added to.
+  await GuardAttendanceRecord.updateOne({ _id: (await dayRow())!._id }, { $set: { hoursWorked: 4 } });
+  await workShift(1);
+  near((await dayRow())?.hoursWorked, 5, 'a later shift adds to an HR-corrected total (4h + 1h)');
+
+  // After HR voids the row, a new shift starts a fresh total.
+  await GuardAttendanceRecord.updateOne({ _id: (await dayRow())!._id }, { $set: { status: 'VOID' } });
+  await workShift(2);
+  near((await dayRow())?.hoursWorked, 2, 'voided hours are not brought back by a later shift');
+
+  // A row that no shift contributed to is an estimate: clocked hours replace it.
+  await GuardAttendanceRecord.updateOne({ _id: (await dayRow())!._id }, { $set: { status: 'VOID' } });
+  await GuardAttendanceRecord.create({ guardId: guard._id, siteId: site._id, date: shift.date, dayOfMonth: Number(shift.date.slice(8)), hoursWorked: 8, periodKey: shift.date.slice(0, 7), recordedBy: user._id });
+  await workShift(6);
+  near((await dayRow())?.hoursWorked, 6, 'clocked hours replace an HR estimate');
 
   await mongoose.connection.db!.dropDatabase();
   console.log('ALL SHIFT CHECKS PASSED');
