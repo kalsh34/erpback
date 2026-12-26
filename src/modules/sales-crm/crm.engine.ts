@@ -1,4 +1,5 @@
 import type { BiText, ICrmStage } from '../../models/Crm';
+import { sameSoundAmharic } from '../../common/amharic';
 
 /**
  * CRM ENGINE: pure functions (no database, no clock of their own) for matching,
@@ -12,15 +13,6 @@ export const daysBetween = (a: Date, b: Date) => Math.floor((b.getTime() - a.get
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
 // ── Matching ───────────────────────────────────────────────────────────────
-/** Amharic letters that sound the same are written interchangeably (ሐ/ኀ/ሀ, ሠ/ሰ, ዐ/አ, ፀ/ጸ). */
-function sameSoundAmharic(s: string): string {
-  const rows: [number, number][] = [[0x1210, 0x1200], [0x1280, 0x1200], [0x1220, 0x1230], [0x12d0, 0x12a0], [0x1340, 0x1338]];
-  return [...s].map((ch) => {
-    const code = ch.codePointAt(0)!;
-    for (const [from, to] of rows) if (code >= from && code < from + 7) return String.fromCodePoint(to + (code - from));
-    return ch;
-  }).join('').replace(/ሃ/g, 'ሀ').replace(/ኣ/g, 'አ');
-}
 const LEGAL = /\b(p\.?\s?l\.?\s?c\.?|s\.?\s?c\.?|pvt|private|limited|ltd|share\s+company|company|co|inc|trading|ethiopia)\b\.?/gi;
 /** "Alpha Trading P.L.C." and "ALPHA" give the same key. */
 export function nameKey(name: string): string {

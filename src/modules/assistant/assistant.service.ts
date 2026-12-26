@@ -2,6 +2,7 @@ import { ApiError } from '../../common/ApiError';
 import { config } from '../../config/env';
 import { AuditLog } from '../../models/AuditLog';
 import { UserRole } from '../../types';
+import { answerBuiltIn } from './answers';
 import { catalogPromptFor } from './dataCatalog';
 import { ChatMessage, ChatTool, chatCompletion, isAssistantConfigured } from './llmClient';
 import { runReadOnlyQuery } from './queryGuard';
@@ -9,25 +10,21 @@ import { runReadOnlyQuery } from './queryGuard';
 /**
  * ASK VITAL — the data assistant.
  *
- * The model never sees the database directly. It sees a catalog (collection
- * names, meanings, key fields) and two tools: a read-only aggregation call and
- * a "finish" call. Numbers in the answer therefore come from executed queries,
- * which are returned to the UI so the user can verify them.
+ * Questions are answered by the built-in engine (`answers.ts`): no API key, no
+ * outside service, exact numbers from fixed queries.
+ *
+ * Only when that engine does not understand a question AND the server has an
+ * AI_API_KEY is an outside model asked. The model never sees the database
+ * directly: it gets a catalog (collection names, meanings, key fields) and two
+ * tools, a read-only aggregation call and a "finish" call. If the provider
+ * fails, the user still gets the built-in reply.
  */
-
-export const ASSISTANT_SUGGESTIONS = [
-  'How many active users are there?',
-  'How many active guards and active sites do we have?',
-  'What is the total net pay of the latest guard payroll run?',
-  'Which sites have the most guards assigned?',
-  'How many guards worked attendance this month?',
-];
 
 const BUSINESS_DEFINITIONS = `BUSINESS DEFINITIONS (use these exact meanings):
 - "active user" (a login account) = users where isActive = true.
-- "active employee" = employees where status = "ACTIVE".
-- "active guard" = employees where category = "GUARD" and status = "ACTIVE".
-- "active office staff" = employees where category = "OFFICE_STAFF" and status = "ACTIVE".
+- "active employee" = employees where status is "ACTIVE" or "CONTRACTED" (both are working).
+- "active guard" = employees where category = "GUARD" and status is "ACTIVE" or "CONTRACTED".
+- "active office staff" = employees where category = "OFFICE_STAFF" and status is "ACTIVE" or "CONTRACTED".
 - "active site" (a post) = sites where status = "ACTIVE".
 - "active contract" = contracts where status = "ACTIVE".
 - "this month" = the current calendar month; payroll months are identified by periodKey in the form "YYYY-MM" on guardpayrollruns / staffpayrollruns.
@@ -155,6 +152,8 @@ function checkRateLimit(userId: string): void {
 
 export interface AssistantQueryTrace {
   collection: string;
+  /** Plain name of what was read, in the user's language. */
+  label?: string;
   purpose?: string;
   pipeline: unknown;
   rowCount: number;
@@ -163,6 +162,8 @@ export interface AssistantQueryTrace {
   /** Columns and (capped) rows, so the UI can show the evidence table. */
   columns?: string[];
   rows?: Record<string, unknown>[];
+  /** Evidence only: listed under "How I got this", not drawn as a table. */
+  hidden?: boolean;
 }
 
 export interface AssistantAnswer {
@@ -205,20 +206,19 @@ async function writeAuditLog(
   }
 }
 
-export async function askAssistant(input: {
+interface AskInput {
   question: string;
+  /** The question before this one, so "and last month?" can be understood. */
+  previous?: string;
   role: UserRole;
+  /** Effective permissions: a module denied to this user is denied here too. */
+  permissions?: readonly string[];
   userId: string;
   language?: string;
   onStep?: (label: string) => void;
-}): Promise<AssistantAnswer> {
-  if (!isAssistantConfigured()) {
-    throw new ApiError(
-      503,
-      'The AI assistant is not configured yet. An administrator must set AI_API_KEY on the server.',
-    );
-  }
+}
 
+export async function askAssistant(input: AskInput): Promise<AssistantAnswer> {
   const question = String(input.question ?? '').trim();
   if (!question) throw ApiError.badRequest('Ask a question first');
   if (question.length > MAX_QUESTION_CHARS) {
@@ -227,6 +227,29 @@ export async function askAssistant(input: {
 
   checkRateLimit(input.userId);
 
+  const startedAt = Date.now();
+  const own = await answerBuiltIn({ ...input, question, previous: input.previous?.slice(0, MAX_QUESTION_CHARS) });
+  if (!own.understood && isAssistantConfigured()) {
+    try {
+      return await askProvider({ ...input, question });
+    } catch (error) {
+      console.warn('[ASSISTANT] outside AI unavailable, using the built-in reply:', (error as Error)?.message);
+    }
+  }
+  await writeAuditLog(input.userId, {
+    question,
+    role: input.role,
+    engine: 'built-in',
+    understood: own.understood,
+    collections: [...new Set(own.traces.map((trace) => trace.collection))],
+    durationMs: Date.now() - startedAt,
+  });
+  return { answer: own.answer, queries: own.traces, followUps: own.followUps, model: 'built-in', steps: own.traces.length, usage: { promptTokens: 0, completionTokens: 0 } };
+}
+
+/** Optional: an outside model for questions the built-in engine does not know. */
+async function askProvider(input: AskInput): Promise<AssistantAnswer> {
+  const question = input.question;
   const startedAt = Date.now();
   const traces: AssistantQueryTrace[] = [];
   const usage = { promptTokens: 0, completionTokens: 0 };
@@ -312,7 +335,7 @@ export async function askAssistant(input: {
         input.onStep?.(`Reading ${collection || 'the database'}…`);
 
         try {
-          const queryResult = await runReadOnlyQuery(input.role, collection, args.pipeline);
+          const queryResult = await runReadOnlyQuery(input.role, collection, args.pipeline, { permissions: input.permissions });
           traces.push({
             collection: queryResult.collection,
             purpose,

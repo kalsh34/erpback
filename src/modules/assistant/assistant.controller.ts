@@ -2,30 +2,38 @@ import { Request, Response, NextFunction } from 'express';
 import { ApiError } from '../../common/ApiError';
 import { config } from '../../config/env';
 import { UserRole } from '../../types';
-import { ASSISTANT_SUGGESTIONS, askAssistant } from './assistant.service';
+import { suggestionsFor } from './answers';
+import { askAssistant } from './assistant.service';
 import { isAssistantConfigured } from './llmClient';
 
-/** GET /api/assistant/status — is the assistant usable on this server? */
+const startersFor = (req: Request) => {
+  const role = req.user?.role as UserRole;
+  return { suggestions: suggestionsFor(role, 'en', req.user?.permissions), suggestionsAm: suggestionsFor(role, 'am', req.user?.permissions) };
+};
+
+/** GET /api/assistant/status — always usable: the built-in engine needs no key. */
 export const getStatus = (req: Request, res: Response) => {
   res.json({
     success: true,
     data: {
-      configured: isAssistantConfigured(),
+      configured: true,
+      engine: 'built-in',
+      /** Optional outside model, asked only when the built-in engine does not understand. */
       model: isAssistantConfigured() ? config.ai.model : null,
       role: req.user?.role ?? null,
-      suggestions: ASSISTANT_SUGGESTIONS,
+      ...startersFor(req),
     },
   });
 };
 
 /** GET /api/assistant/suggestions — starter questions for the chat UI. */
-export const getSuggestions = (_req: Request, res: Response) => {
-  res.json({ success: true, data: { suggestions: ASSISTANT_SUGGESTIONS } });
+export const getSuggestions = (req: Request, res: Response) => {
+  res.json({ success: true, data: startersFor(req) });
 };
 
 /**
  * POST /api/assistant/ask
- * Body: { question: string, language?: 'en' | 'am', stream?: boolean }
+ * Body: { question: string, previous?: string, language?: 'en' | 'am', stream?: boolean }
  *
  * With `stream: true` the answer arrives as server-sent events so the UI can
  * show each "reading <collection>…" step; otherwise a single JSON payload is
@@ -34,6 +42,8 @@ export const getSuggestions = (_req: Request, res: Response) => {
 export const ask = async (req: Request, res: Response, next: NextFunction) => {
   const wantsStream = Boolean(req.body?.stream);
   const question = typeof req.body?.question === 'string' ? req.body.question : '';
+  const previous = typeof req.body?.previous === 'string' ? req.body.previous : undefined;
+  const permissions = req.user?.permissions;
   const language = req.body?.language === 'am' ? 'am' : 'en';
   const role = req.user?.role as UserRole;
   const userId = req.user?.userId ?? '';
@@ -45,15 +55,9 @@ export const ask = async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!req.user) throw ApiError.unauthorized();
     if (!question.trim()) throw ApiError.badRequest('Ask a question first');
-    if (!isAssistantConfigured()) {
-      throw new ApiError(
-        503,
-        'The AI assistant is not configured yet. An administrator must set AI_API_KEY on the server.',
-      );
-    }
 
     if (!wantsStream) {
-      const answer = await askAssistant({ question, role, userId, language });
+      const answer = await askAssistant({ question, previous, role, permissions, userId, language });
       res.json({ success: true, data: answer });
       return;
     }
@@ -66,7 +70,9 @@ export const ask = async (req: Request, res: Response, next: NextFunction) => {
 
     const answer = await askAssistant({
       question,
+      previous,
       role,
+      permissions,
       userId,
       language,
       onStep: (label) => sendEvent({ type: 'step', label }),

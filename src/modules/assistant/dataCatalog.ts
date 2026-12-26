@@ -84,6 +84,7 @@ const DESCRIPTIONS: Record<string, string> = {
   vehicleassignments: 'Vehicle-to-driver/site assignments over time.',
   vehicledocuments: 'Vehicle documents (insurance, registration, inspection) with expiry dates.',
   vehiclemaintenances: 'Vehicle maintenance/service records and costs.',
+  fuellogs: 'Fuel fills per vehicle: litres, price, total, odometer. `status`: DRAFT | SUBMITTED | APPROVED | REJECTED; ignore rows where isDeleted is true.',
   proformacompanies: 'Client companies registered specifically for issuing proformas.',
   proformasites: 'Sites belonging to a proforma company.',
   proformasequences: 'Numbering sequences for proforma documents.',

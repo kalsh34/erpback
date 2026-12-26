@@ -25,8 +25,8 @@ export const config = {
     const v = parseFloat(process.env.ATTENDANCE_EXPECTED_DAILY_HOURS || '');
     return Number.isFinite(v) && v > 0 ? v : 12;
   })(),
-  // AI assistant ("Ask Vital"). Optional: without an API key the assistant
-  // reports itself as not configured and the rest of the app runs unchanged.
+  // AI assistant ("Ask Vital"). Optional: the assistant answers by itself without
+  // any key. With one, an outside model is asked only what it does not understand.
   // Any OpenAI-compatible endpoint works — set AI_BASE_URL to its /v1 URL.
   ai: {
     apiKey: process.env.AI_API_KEY || process.env.ZAI_API_KEY || '',
