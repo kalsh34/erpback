@@ -215,6 +215,7 @@ class SiteCompensationService {
         const locked = await this.lockedPeriodsFor(rows);
         return rows.map((row) => {
             const doc = row.toObject();
+            doc.formulaOverrides = doc.formula ? { ...doc.formula } : null;
             doc.formula = formulas.get((0, exports.compensationKey)(row.siteId.toString(), (0, exports.normalizeCompensationRole)(row.role)));
             doc.lockedPeriods = locked.get(String(row._id)) || [];
             return doc;
@@ -235,6 +236,7 @@ class SiteCompensationService {
         const locked = await this.lockedPeriodsFor(rows);
         return rows.map((row) => {
             const doc = row.toObject();
+            doc.formulaOverrides = doc.formula ? { ...doc.formula } : null;
             doc.formula = formulas.get((0, exports.compensationKey)(row.siteId.toString(), (0, exports.normalizeCompensationRole)(row.role)));
             doc.lockedPeriods = locked.get(String(row._id)) || [];
             return doc;

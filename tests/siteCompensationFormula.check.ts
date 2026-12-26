@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
-import { SiteCompensationService } from '../src/modules/guardPayroll/siteCompensation.service';
+import { SiteCompensationService, compensationKey, normalizeRateMode } from '../src/modules/guardPayroll/siteCompensation.service';
 import { GuardPayrollConfigService } from '../src/modules/guardPayroll/guardPayrollConfig.service';
 import { GuardSiteCompensation } from '../src/models/GuardSiteCompensation';
 import { GuardPayrollRun } from '../src/models/GuardPayrollRun';
 import { GuardPayrollRecord } from '../src/models/GuardPayrollRecord';
 import { Site } from '../src/models/Site';
 import { PayrollRecordStatus } from '../src/types';
-import { computePrimarySite } from '../src/modules/guardPayroll/guardPayrollEngine';
+import { computeGuardPayroll, computePrimarySite } from '../src/modules/guardPayroll/guardPayrollEngine';
 import { SiteStatus, SiteType } from '../src/types';
 
 /**
@@ -269,6 +269,41 @@ async function main() {
   const backToFormula = await createTx({ siteId: manualSiteId, rateMode: 'FORMULA', compensationAmount: 9000, effectiveFrom: today, userId });
   check('switching back to FORMULA clears the entered prices', backToFormula.rateMode === 'FORMULA' && !backToFormula.rates);
   check('switching back to FORMULA keeps the supplied amount', backToFormula.compensationAmount === 9000);
+
+  // 8a. The payroll run passes the saved Mongoose formula document directly to
+  // the engine. Its 192-hour divisor must reach MANUAL basic salary and pension
+  // instead of falling back to the global 208.
+  const manual192Site = await Site.create({ siteName: `Manual 192 Site ${stamp}`, siteCode: `FM192${stamp}`, location: 'Addis Ababa', siteType: SiteType.COMMERCIAL, status: SiteStatus.ACTIVE, radiusMeters: 100, agreedManpower: 1, actualManpower: 1 });
+  const manual192SiteId = String(manual192Site._id);
+  await createTx({
+    siteId: manual192SiteId,
+    rateMode: 'MANUAL',
+    rates: { basicHourlyRate: 56.25, otRate: 70.31 },
+    formula: { transportMultiplier: 0.25, standardMonthlyHours: 224, sundayStructuralHours: 32, basicHourlyDivisor: 192 },
+    effectiveFrom: today,
+    userId,
+  });
+  const fetchedRates = await SiteCompensationService.getForSites([manual192SiteId], new Date(today), new Date(today));
+  const fetchedManual = fetchedRates.get(compensationKey(manual192SiteId, 'GUARD_MALE'));
+  check('getForSites returns the saved site rate', !!fetchedManual);
+  const fetchedCalc = computeGuardPayroll({
+    primary: {
+      siteId: manual192SiteId,
+      compensationAmount: fetchedManual!.compensationAmount,
+      formula: fetchedManual!.formula as any,
+      rateMode: normalizeRateMode(fetchedManual!.rateMode),
+      rates: fetchedManual!.rates as any,
+      hours: { normalHours: 120, sundayHours: 0, otHours: 0 },
+    },
+    additionalSites: [],
+    config: GLOBAL,
+    pensionEnrolled: true,
+    pension: { employeePercent: 7, employerPercent: 11 },
+    taxBrackets: [],
+    deductions: [],
+  });
+  check('payroll engine reads divisor from the saved Mongoose formula document', fetchedCalc.primary.basicHourlyDivisor === 192 && fetchedCalc.primary.basicSalary === 10800, JSON.stringify({ divisor: fetchedCalc.primary.basicHourlyDivisor, basic: fetchedCalc.primary.basicSalary }));
+  check('MANUAL pension base uses 56.25 × 192, not × 208', fetchedCalc.pensionBase === 10800 && fetchedCalc.employeePension === 756, JSON.stringify({ base: fetchedCalc.pensionBase, employee: fetchedCalc.employeePension }));
 
   await mongoose.connection.dropDatabase();
   await mongoose.disconnect();

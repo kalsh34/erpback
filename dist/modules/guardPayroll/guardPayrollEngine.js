@@ -51,11 +51,22 @@ const round2 = (n) => Math.round(n * 100) / 100;
 exports.round2 = round2;
 const round4 = (n) => Math.round(n * 10000) / 10000;
 exports.round4 = round4;
+/** Merge per-site formula values over the global config. Read each field
+explicitly: a Mongoose subdocument hides its fields behind internal keys, so
+spreading it silently falls back to the global config. */
+function resolveConfig(config, formula) {
+    return {
+        transportMultiplier: formula?.transportMultiplier ?? config.transportMultiplier,
+        standardMonthlyHours: formula?.standardMonthlyHours ?? config.standardMonthlyHours,
+        sundayStructuralHours: formula?.sundayStructuralHours ?? config.sundayStructuralHours,
+        basicHourlyDivisor: formula?.basicHourlyDivisor ?? config.basicHourlyDivisor,
+    };
+}
 /** One primary site's pay. FORMULA derives every rate from the agreed amount;
  *  MANUAL uses the prices the payroll officer entered, exactly as typed.
  *  A per-site formula (input.formula) overrides the global config for this site. */
 function computePrimarySite(input, config) {
-    const cfg = { ...config, ...(input.formula || {}) };
+    const cfg = resolveConfig(config, input.formula);
     const hours = {
         normalHours: input.hours.normalHours || 0,
         sundayHours: input.hours.sundayHours || 0,
@@ -140,7 +151,7 @@ function computePrimarySite(input, config) {
 /** One additional site — hours × THAT site's OT rate. No basic, no transport.
  *  A per-site formula (input.formula) overrides the global config for this site. */
 function computeAdditionalSite(input, config) {
-    const cfg = { ...config, ...(input.formula || {}) };
+    const cfg = resolveConfig(config, input.formula);
     const hours = {
         normalHours: input.hours.normalHours || 0,
         sundayHours: input.hours.sundayHours || 0,
