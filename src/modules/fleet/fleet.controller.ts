@@ -4,15 +4,13 @@ import { FleetFuelService } from './fleet.fuel.service';
 import { FleetSettingsService } from './fleet.settings.service';
 import { VehicleStatus } from './fleet.models';
 import { PERMISSIONS } from '../../types';
+import { can } from '../../middleware/rbac';
 import { AuditService } from '../../core/audit/AuditService';
 import { ApiError } from '../../common/ApiError';
 
 const auditCtx = (req: Request) => ({ ip: req.ip, ua: req.get('user-agent') });
 const userId = (req: Request) => req.user?.userId || '';
-const canOverrideDriver = (req: Request) => {
-  const perms = req.user?.permissions ?? [];
-  return perms.includes(PERMISSIONS.FLEET_FUEL_OVERRIDE) || perms.includes(PERMISSIONS.FLEET_MANAGE);
-};
+const canOverrideDriver = (req: Request) => can(req.user, PERMISSIONS.FLEET_FUEL_OVERRIDE);
 
 export class FleetController {
   static async listVehicles(req: Request, res: Response, next: NextFunction) {

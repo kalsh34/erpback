@@ -47,14 +47,14 @@ const ANSWER_RULES = `HOW TO ANSWER:
 7. When you are done, call finish_answer with the final text and up to 3 useful follow-up questions.
 8. Keep answers short: 1–3 sentences, or a compact list when the user asked for a breakdown.`;
 
-function buildSystemPrompt(role: UserRole, question: string): string {
+function buildSystemPrompt(role: UserRole, question: string, permissions?: readonly string[]): string {
   return `You are "Ask Vital", the read-only data assistant of Vital Security PLC's ERP (guards, sites, attendance, payroll, fleet, purchasing).
 Today is ${new Date().toISOString().slice(0, 10)}. The user's system role is ${role}.
 
 You are connected to ONE MongoDB database. You can only read it, through the run_readonly_query tool, which accepts an aggregation pipeline for one collection. Writes are impossible: the server rejects $out, $merge, $where, $function and $accumulator.
 
 COLLECTIONS THIS USER MAY READ:
-${catalogPromptFor(role, question)}
+${catalogPromptFor(role, question, permissions)}
 
 ${BUSINESS_DEFINITIONS}
 
@@ -256,7 +256,7 @@ async function askProvider(input: AskInput): Promise<AssistantAnswer> {
   let model = config.ai.model;
 
   const messages: ChatMessage[] = [
-    { role: 'system', content: buildSystemPrompt(input.role, question) },
+    { role: 'system', content: buildSystemPrompt(input.role, question, input.permissions) },
     {
       role: 'user',
       content:

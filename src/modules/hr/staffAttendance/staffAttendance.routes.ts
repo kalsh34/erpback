@@ -9,7 +9,7 @@ router.use(authenticate);
 
 router.post('/day', authorize(PERMISSIONS.STAFF_ATTENDANCE_MANAGE), StaffAttendanceController.saveDayStatus);
 router.post('/bulk', authorize(PERMISSIONS.STAFF_ATTENDANCE_MANAGE), StaffAttendanceController.bulkMarkDay);
-router.get('/grid', authorize(PERMISSIONS.STAFF_ATTENDANCE_MANAGE), StaffAttendanceController.getGrid);
-router.get('/summary', authorize(PERMISSIONS.REPORT_READ), StaffAttendanceController.getMonthlySummary);
+router.get('/grid', authorize(PERMISSIONS.STAFF_ATTENDANCE_READ), StaffAttendanceController.getGrid);
+router.get('/summary', authorize(PERMISSIONS.STAFF_ATTENDANCE_READ, PERMISSIONS.REPORT_STAFF_ATTENDANCE), StaffAttendanceController.getMonthlySummary);
 
 export default router;

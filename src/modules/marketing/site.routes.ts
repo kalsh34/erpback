@@ -12,7 +12,7 @@ router.use(authenticate);
 // on every proforma.
 router.get('/', authorize(PERMISSIONS.SERVICE_READ), ProformaSiteController.getAll);
 router.get('/:id', authorize(PERMISSIONS.SERVICE_READ), ProformaSiteController.getById);
-router.post('/', authorize(PERMISSIONS.SERVICE_MANAGE, PERMISSIONS.PROFORMA_ISSUE), ProformaSiteController.create);
-router.put('/:id', authorize(PERMISSIONS.SERVICE_MANAGE, PERMISSIONS.PROFORMA_ISSUE), ProformaSiteController.update);
+router.post('/', authorize(PERMISSIONS.PROFORMA_CLIENT), ProformaSiteController.create);
+router.put('/:id', authorize(PERMISSIONS.PROFORMA_CLIENT), ProformaSiteController.update);
 
 export default router;

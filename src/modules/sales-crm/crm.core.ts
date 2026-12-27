@@ -81,15 +81,15 @@ export async function getPipeline(id?: unknown): Promise<ICrmPipeline> {
   }
 }
 
-/** People who can own a deal: active users whose effective permissions include crm.write. */
+/** People who can own a deal: active users whose effective permissions include crm.deal. */
 export async function owners() {
-  const users = await User.find({ isActive: true }).select('firstName lastName role moduleGrants moduleDenies').lean();
-  return users.filter((u) => computeEffectivePermissions(u as any).includes(PERMISSIONS.CRM_WRITE)).map((u) => ({ _id: String(u._id), name: `${u.firstName} ${u.lastName}`.trim() }));
+  const users = await User.find({ isActive: true }).select('firstName lastName role moduleGrants moduleDenies accessSet accessModules accessActions').lean();
+  return users.filter((u) => computeEffectivePermissions(u as any).includes(PERMISSIONS.CRM_DEAL)).map((u) => ({ _id: String(u._id), name: `${u.firstName} ${u.lastName}`.trim() }));
 }
 async function ownerOrNull(v: unknown) {
   if (!v) return null;
   const id = oid(v, 'owner');
-  if (!(await owners()).some((o) => o._id === String(id))) throw ApiError.badRequest('That user cannot own deals. Give them the Sales & CRM module first.');
+  if (!(await owners()).some((o) => o._id === String(id))) throw ApiError.badRequest('That user cannot own deals. Give them "Create, edit and move deals" in Sales & CRM first.');
   return id;
 }
 
@@ -177,7 +177,7 @@ export async function archiveAccount(id: unknown, ctx: Ctx) {
 
 /** Moves everything from `fromId` to `intoId`. The old record is archived, never deleted. */
 export async function mergeAccounts(intoId: unknown, fromId: unknown, ctx: Ctx) {
-  need(ctx, 'merge clients', PERMISSIONS.CRM_MANAGE);
+  need(ctx, 'merge clients', PERMISSIONS.CRM_ARCHIVE);
   const [into, from] = [await liveAccount(intoId), await liveAccount(fromId)];
   if (String(into._id) === String(from._id)) throw ApiError.badRequest('Choose two different clients');
   for (const link of ['proformaCompanyId', 'companyId'] as const) {

@@ -2,9 +2,10 @@ import { Request, Response, NextFunction } from 'express';
 import { GuardService } from './guard.service';
 import { GuardImportService } from './guardImport.service';
 import { AuthUser } from '../../../middleware/auth';
+import { can } from '../../../middleware/rbac';
 import { PERMISSIONS } from '../../../types';
 
-const canSeeGuardRates = (req: Request) => !!req.user?.permissions?.includes(PERMISSIONS.GUARD_PAYROLL_RATES);
+const canSeeGuardRates = (req: Request) => can(req.user, PERMISSIONS.GUARD_PAYROLL_RATES, PERMISSIONS.GUARD_PAYROLL_SITE_RATES);
 const hideAssignmentRates = (assignment: any) => {
   if (assignment) { assignment.hourlyRate = undefined; assignment.transportAllowance = undefined; }
 };

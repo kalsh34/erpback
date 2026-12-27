@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { ApiError } from '../../common/ApiError';
 import { computeEffectivePermissions } from '../../middleware/rbac';
+import { ASSISTANT_TOPICS } from '../../core/access/catalog';
 import { PERMISSIONS as P, UserRole } from '../../types';
 
 /**
@@ -232,7 +233,11 @@ const ROLE_SCOPE: Record<UserRole, 'all' | readonly string[]> = {
   [UserRole.GUARD]: [],
 };
 
-export function allowedCollectionsFor(role: UserRole): string[] {
+export function allowedCollectionsFor(role: UserRole, permissions?: readonly string[]): string[] {
+  // Set up on the Account Management page: exactly the topics that were granted.
+  if (permissions?.includes(P.ACCESS_CUSTOM)) {
+    return [...new Set(Object.entries(ASSISTANT_TOPICS).flatMap(([topic, names]) => (permissions.includes(topic) ? names! : [])))];
+  }
   const scope = ROLE_SCOPE[role];
   if (scope === 'all') return [...ALL_COLLECTIONS];
   return [...scope];
@@ -259,7 +264,8 @@ const READ_PERMISSION: Record<string, string> = {
  * the role normally has but this user does not closes the collection.
  */
 export function isCollectionAllowed(role: UserRole, collection: string, permissions?: readonly string[]): boolean {
-  if (!allowedCollectionsFor(role).includes(collection)) return false;
+  if (!allowedCollectionsFor(role, permissions).includes(collection)) return false;
+  if (permissions?.includes(P.ACCESS_CUSTOM)) return true;
   const needed = READ_PERMISSION[collection];
   if (!needed || !permissions || permissions.includes(needed)) return true;
   return !(computeEffectivePermissions({ role } as any) as readonly string[]).includes(needed);
@@ -281,7 +287,7 @@ function assertCollectionAllowed(role: UserRole, collection: unknown, permission
   }
   if (!isCollectionAllowed(role, name, permissions)) {
     throw ApiError.forbidden(
-      `Your role is not allowed to read '${name}' with the assistant`,
+      `Your account is not allowed to read '${name}' with the assistant`,
     );
   }
   return name;
@@ -432,6 +438,11 @@ export async function runReadOnlyQuery(
   options: { permissions?: readonly string[]; maxResultChars?: number } = {},
 ): Promise<QueryResult> {
   const stages = validatePipeline(role, collection, rawPipeline, options.permissions);
+  // A salary also sits on the employee record itself; it needs the contracts topic.
+  const noSalary = !!options.permissions?.includes(P.ACCESS_CUSTOM) && !options.permissions.includes(P.ASSISTANT_CONTRACTS);
+  if (noSalary && /\bsalary\b/i.test(JSON.stringify(stages)) && !options.permissions!.includes(P.ASSISTANT_PAYROLL)) {
+    throw ApiError.forbidden('Your account is not allowed to read salaries with the assistant');
+  }
   const maxChars = options.maxResultChars ?? QUERY_LIMITS.maxResultChars;
   const db = mongoose.connection.db;
   if (!db) throw ApiError.internal('Database connection is not ready');
@@ -443,7 +454,8 @@ export async function runReadOnlyQuery(
 
   let rows = raw
     .slice(0, QUERY_LIMITS.maxRows)
-    .map((row) => serializeValue(row) as Record<string, unknown>);
+    .map((row) => serializeValue(row) as Record<string, unknown>)
+    .map((row) => { if (noSalary && collection === 'employees') delete row.salary; return row; });
   let truncated = raw.length > QUERY_LIMITS.maxRows;
 
   // Hard character budget: drop rows until the payload fits the prompt.

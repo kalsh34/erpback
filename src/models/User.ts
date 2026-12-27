@@ -16,6 +16,18 @@ export interface IUser extends Document {
    *  Effective permissions = role defaults + granted modules − denied modules. */
   moduleGrants: string[];
   moduleDenies: string[];
+  /**
+   * Access set on the Account Management page. When true, the account can use
+   * exactly `accessActions` inside `accessModules` and the role adds nothing
+   * (see core/access/catalog.ts). When false, the older role rule above applies.
+   */
+  accessSet: boolean;
+  accessModules: string[];
+  accessActions: string[];
+  accessUpdatedAt?: Date;
+  accessUpdatedBy?: mongoose.Types.ObjectId;
+  /** Sign-ins older than this are refused (set when an administrator resets the password). */
+  sessionsValidFrom?: Date;
   isActive: boolean;
   lastLogin?: Date;
   createdAt: Date;
@@ -34,6 +46,12 @@ const userSchema = new Schema<IUser>(
     avatarUrl: { type: String, trim: true },
     moduleGrants: { type: [String], default: [] },
     moduleDenies: { type: [String], default: [] },
+    accessSet: { type: Boolean, default: false },
+    accessModules: { type: [String], default: [] },
+    accessActions: { type: [String], default: [] },
+    accessUpdatedAt: { type: Date },
+    accessUpdatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    sessionsValidFrom: { type: Date },
     isActive: { type: Boolean, default: true },
     lastLogin: { type: Date },
   },

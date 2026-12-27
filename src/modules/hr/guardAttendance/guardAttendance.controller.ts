@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { GuardAttendanceService } from './guardAttendance.service';
 import { AuthUser } from '../../../middleware/auth';
-import { hasPermission } from '../../../middleware/rbac';
+import { can } from '../../../middleware/rbac';
 import { AttendanceSource, PERMISSIONS, UserRole } from '../../../types';
 import { ApiError } from '../../../common/ApiError';
 
@@ -11,7 +11,7 @@ interface AuthenticatedRequest extends Request {
 
 /** Advance entry is a configurable permission — not a free-for-all. */
 function canEnterFuture(user?: AuthUser): boolean {
-  return !!user && hasPermission(user.role, PERMISSIONS.GUARD_ATTENDANCE_FUTURE);
+  return can(user, PERMISSIONS.GUARD_ATTENDANCE_FUTURE);
 }
 
 function sourceFor(user?: AuthUser): AttendanceSource {

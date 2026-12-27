@@ -18,6 +18,7 @@ import { GuardMonthlyHours } from '../src/models/GuardMonthlyHours';
 import { GuardSiteCompensation } from '../src/models/GuardSiteCompensation';
 import { TaxBracket } from '../src/models/TaxBracket';
 import { PensionRule } from '../src/models/PensionRule';
+import { AccessPolicy } from '../src/models/AccessPolicy';
 import { User } from '../src/models/User';
 import { GuardPayrollRun } from '../src/models/GuardPayrollRun';
 import { GuardPayrollRecord } from '../src/models/GuardPayrollRecord';
@@ -72,6 +73,8 @@ async function main() {
   }
 
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000 });
+  // One admin runs the whole payroll here; the two-person rule has its own suite (accountAccess).
+  await AccessPolicy.create({ twoPersonRule: false });
   const hello = await mongoose.connection.db!.admin().command({ hello: 1 });
   assert.ok(hello.setName || hello.msg === 'isdbgrid', 'Isolated test database must support transactions');
   assert.ok(hello.isWritablePrimary || hello.msg === 'isdbgrid', 'Replica set must have a writable primary');

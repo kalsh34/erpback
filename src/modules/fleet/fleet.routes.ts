@@ -7,6 +7,7 @@ import { authenticate } from '../../middleware/auth';
 import { authorize } from '../../middleware/rbac';
 import { PERMISSIONS } from '../../types';
 import { ApiError } from '../../common/ApiError';
+import { secondPerson } from '../../core/access/secondPerson';
 
 const router = Router();
 router.use(authenticate);
@@ -55,8 +56,8 @@ router.patch('/vehicles/:id/status', authorize(MANAGE), FleetController.setVehic
 
 // Drivers (linked to Employees — no duplicate identity system)
 router.get('/drivers', authorize(READ), FleetController.listDrivers);
-router.post('/drivers', authorize(MANAGE), FleetController.createDriver);
-router.put('/drivers/:id', authorize(MANAGE), FleetController.updateDriver);
+router.post('/drivers', authorize(PERMISSIONS.FLEET_DRIVER), FleetController.createDriver);
+router.put('/drivers/:id', authorize(PERMISSIONS.FLEET_DRIVER), FleetController.updateDriver);
 
 // Assignments (effective-dated, overlap-safe)
 router.get('/assignments', authorize(READ), FleetController.listAssignments);
@@ -65,42 +66,42 @@ router.post('/assignments/:id/end', authorize(ASSIGN), FleetController.endAssign
 
 // Maintenance
 router.get('/maintenance', authorize(READ), FleetController.listMaintenance);
-router.post('/maintenance', authorize(MANAGE), FleetController.createMaintenance);
-router.put('/maintenance/:id', authorize(MANAGE), FleetController.updateMaintenance);
+router.post('/maintenance', authorize(PERMISSIONS.FLEET_MAINTENANCE), FleetController.createMaintenance);
+router.put('/maintenance/:id', authorize(PERMISSIONS.FLEET_MAINTENANCE), FleetController.updateMaintenance);
 
 // Vehicle documents (files uploaded through the existing /api/files flow)
 router.get('/vehicles/:vehicleId/documents', authorize(READ), FleetController.listDocuments);
-router.post('/documents', authorize(MANAGE), FleetController.createDocument);
-router.delete('/documents/:id', authorize(MANAGE), FleetController.deleteDocument);
+router.post('/documents', authorize(PERMISSIONS.FLEET_DOCUMENT), FleetController.createDocument);
+router.delete('/documents/:id', authorize(PERMISSIONS.FLEET_DOCUMENT), FleetController.deleteDocument);
 
 // Expiry notification scan (idempotent; raises WARNING notifications to admins)
-router.post('/documents/scan-expiry', authorize(MANAGE), FleetController.scanExpiry);
+router.post('/documents/scan-expiry', authorize(PERMISSIONS.FLEET_DOCUMENT), FleetController.scanExpiry);
 
 // Fuel logs
 router.get('/fuel/logs', authorize(READ), FleetController.listFuelLogs);
 router.get('/fuel/logs/:id', authorize(READ), FleetController.getFuelLog);
-router.post('/fuel/logs', authorize(FUEL_MANAGE, MANAGE), FleetController.createFuelLog);
-router.put('/fuel/logs/:id', authorize(FUEL_MANAGE, MANAGE), FleetController.updateFuelLog);
-router.delete('/fuel/logs/:id', authorize(FUEL_MANAGE, MANAGE), FleetController.deleteFuelLog);
-router.post('/fuel/logs/:id/submit', authorize(FUEL_MANAGE, MANAGE), FleetController.submitFuelLog);
-router.post('/fuel/logs/:id/approve', authorize(FUEL_APPROVE, MANAGE), FleetController.approveFuelLog);
-router.post('/fuel/logs/:id/reject', authorize(FUEL_APPROVE, MANAGE), FleetController.rejectFuelLog);
-router.post('/fuel/upload-receipt', authorize(FUEL_MANAGE, MANAGE), uploadReceipt, FleetController.uploadReceipt);
+router.post('/fuel/logs', authorize(FUEL_MANAGE), FleetController.createFuelLog);
+router.put('/fuel/logs/:id', authorize(FUEL_MANAGE), FleetController.updateFuelLog);
+router.delete('/fuel/logs/:id', authorize(PERMISSIONS.FLEET_FUEL_DELETE), FleetController.deleteFuelLog);
+router.post('/fuel/logs/:id/submit', authorize(FUEL_MANAGE), FleetController.submitFuelLog);
+router.post('/fuel/logs/:id/approve', authorize(FUEL_APPROVE), secondPerson('fuel entry'), FleetController.approveFuelLog);
+router.post('/fuel/logs/:id/reject', authorize(FUEL_APPROVE), FleetController.rejectFuelLog);
+router.post('/fuel/upload-receipt', authorize(FUEL_MANAGE), uploadReceipt, FleetController.uploadReceipt);
 
 // Anomalies
 router.get('/fuel/anomalies', authorize(READ), FleetController.listAnomalies);
-router.post('/fuel/logs/:id/anomalies/:code/review', authorize(FUEL_APPROVE, MANAGE), FleetController.reviewAnomaly);
+router.post('/fuel/logs/:id/anomalies/:code/review', authorize(FUEL_APPROVE), FleetController.reviewAnomaly);
 
 // Fuel price master
 router.get('/fuel/prices', authorize(READ), FleetController.listPrices);
 router.get('/fuel/price', authorize(READ), FleetController.resolvePrice);
-router.post('/fuel/prices', authorize(SETTINGS_MANAGE, MANAGE), FleetController.createPrice);
-router.put('/fuel/prices/:id', authorize(SETTINGS_MANAGE, MANAGE), FleetController.updatePrice);
-router.delete('/fuel/prices/:id', authorize(SETTINGS_MANAGE, MANAGE), FleetController.deletePrice);
+router.post('/fuel/prices', authorize(SETTINGS_MANAGE), FleetController.createPrice);
+router.put('/fuel/prices/:id', authorize(SETTINGS_MANAGE), FleetController.updatePrice);
+router.delete('/fuel/prices/:id', authorize(SETTINGS_MANAGE), FleetController.deletePrice);
 
 // Fleet settings
 router.get('/settings', authorize(READ), FleetController.getSettings);
-router.put('/settings', authorize(SETTINGS_MANAGE, MANAGE), FleetController.updateSettings);
-router.post('/settings/reset', authorize(SETTINGS_MANAGE, MANAGE), FleetController.resetSettings);
+router.put('/settings', authorize(SETTINGS_MANAGE), FleetController.updateSettings);
+router.post('/settings/reset', authorize(SETTINGS_MANAGE), FleetController.resetSettings);
 
 export default router;

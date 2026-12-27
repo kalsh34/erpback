@@ -17,7 +17,7 @@ import { insights, kpis } from './crm.insights';
 import { fire } from './crm.automation';
 
 const router = Router();
-const { CRM_READ, CRM_WRITE, CRM_MANAGE } = PERMISSIONS;
+const { CRM_READ, CRM_WRITE, CRM_DEAL, CRM_CLOSE, CRM_HANDOFF, CRM_AGENT, CRM_ARCHIVE, CRM_SETTINGS, PROFORMA_WRITE } = PERMISSIONS;
 type Handler = (req: Request, ctx: core.Ctx) => Promise<unknown>;
 const ctxOf = (req: Request): core.Ctx => ({ userId: req.user?.userId, permissions: req.user?.permissions ?? [], ip: req.ip, ua: req.get('user-agent') });
 const run = (fn: Handler, status = 200) => async (req: Request, res: Response, next: NextFunction) => {
@@ -62,12 +62,16 @@ router.post('/inbound/lead', run(async (req) => {
 
 router.use(authenticate);
 router.use(authorize(CRM_READ));
-const write = authorize(CRM_WRITE); const manage = authorize(CRM_MANAGE);
+const write = authorize(CRM_WRITE); const deal = authorize(CRM_DEAL); const close = authorize(CRM_CLOSE); const agent = authorize(CRM_AGENT);
+const archive = authorize(CRM_ARCHIVE); const manage = authorize(CRM_SETTINGS);
 
 // ── Start screen ───────────────────────────────────────────────────────────
 router.get('/setup', run(async (_req, ctx) => {
   const [pipeline, settings, team, roles] = await Promise.all([core.getPipeline(), core.getSettings(), core.owners(), ServiceRole.find({ status: 'ACTIVE' }).sort({ roleName: 1 }).select('roleCode roleName defaultMonthlyRate multiplier allowRateOverride category').lean()]);
-  return { pipeline, owners: team, roles, fields: settings.fields, ai: await ai.aiOn(), can: { write: core.has(ctx, CRM_WRITE), manage: core.has(ctx, CRM_MANAGE), quote: core.has(ctx, PERMISSIONS.SERVICE_MANAGE, PERMISSIONS.PROFORMA_ISSUE) } };
+  return { pipeline, owners: team, roles, fields: settings.fields, ai: await ai.aiOn(), can: {
+    write: core.has(ctx, CRM_WRITE), deal: core.has(ctx, CRM_DEAL), close: core.has(ctx, CRM_CLOSE), handoff: core.has(ctx, CRM_HANDOFF), agent: core.has(ctx, CRM_AGENT),
+    archive: core.has(ctx, CRM_ARCHIVE), manage: core.has(ctx, CRM_SETTINGS), quote: core.has(ctx, PROFORMA_WRITE),
+  } };
 }));
 router.get('/pulse', run(async () => {
   const last = await Promise.all([CrmDeal, CrmActivity, CrmAgentAction, CrmAccount].map((M: any) => M.findOne().sort({ updatedAt: -1 }).select('updatedAt').lean()));
@@ -116,7 +120,7 @@ router.post('/capture/save', write, run(async (req, ctx) => {
     contact = (await CrmContact.find({ accountId: account._id, archivedAt: null })).find((c) => c.name.toLowerCase() === String(b.contact).trim().toLowerCase() || (phoneKey(b.phone) && c.phoneKey === phoneKey(b.phone))) ?? (await core.saveContact(null, { accountId: account._id, name: b.contact, phone: b.phone, email: b.email }, ctx));
   }
   let deal = b.dealId ? await core.liveDeal(b.dealId) : await CrmDeal.findOne({ accountId: account._id, status: 'OPEN', archivedAt: null }).sort({ updatedAt: -1 });
-  const newDeal = !deal && b.createDeal !== false;
+  const newDeal = !deal && b.createDeal !== false && core.has(ctx, CRM_DEAL);
   if (newDeal) deal = await core.createDeal({ accountId: account._id, title: b.guards ? `${account.name}: ${Number(b.guards)} guards` : account.name, nextStep: b.nextStep, nextStepAt: b.nextStepAt || null, source: b.source || 'Note' }, ctx);
   await core.addActivity({ type: b.type || 'NOTE', accountId: account._id, dealId: deal?._id, contactId: contact?._id, body: b.text, subject: b.guards ? `Needs ${Number(b.guards)} guards` : '', ...(!newDeal && deal && b.nextStep ? { nextStep: b.nextStep, nextStepAt: b.nextStepAt || null } : {}) }, ctx);
   return { accountId: account._id, dealId: deal?._id ?? null, existing: !!found, newDeal };
@@ -124,9 +128,9 @@ router.post('/capture/save', write, run(async (req, ctx) => {
 
 // ── Suggestions ────────────────────────────────────────────────────────────
 router.get('/actions', run((req) => (q(req, 'log') ? CrmAgentAction.find({ status: { $in: ['EXECUTED', 'DISMISSED', 'FAILED'] } }).sort({ decidedAt: -1 }).limit(100).populate('decidedBy', 'firstName lastName').lean() : queue())));
-router.post('/actions/run', write, run((_req, ctx) => runAgents(ctx)));
-router.post('/actions/:id/approve', write, run((req, ctx) => decide(req.params.id, true, ctx)));
-router.post('/actions/:id/dismiss', write, run((req, ctx) => decide(req.params.id, false, ctx)));
+router.post('/actions/run', agent, run((_req, ctx) => runAgents(ctx)));
+router.post('/actions/:id/approve', agent, run((req, ctx) => decide(req.params.id, true, ctx)));
+router.post('/actions/:id/dismiss', agent, run((req, ctx) => decide(req.params.id, false, ctx)));
 
 // ── Clients ────────────────────────────────────────────────────────────────
 router.get('/accounts', run(async (req) => {
@@ -152,8 +156,8 @@ router.get('/accounts/:id', run(async (req) => {
   return { account, contacts: contacts.map((c) => ({ ...c, strength: relationship(talks.filter((t) => String(t.contactId) === String(c._id)), now) })), deals, activities, health: health.get(String(account._id)) ?? null, proformas, strength: relationship(talks, now) };
 }));
 router.put('/accounts/:id', write, run((req, ctx) => core.updateAccount(req.params.id, req.body, ctx)));
-router.delete('/accounts/:id', manage, run((req, ctx) => core.archiveAccount(req.params.id, ctx)));
-router.post('/accounts/:id/merge', manage, run((req, ctx) => core.mergeAccounts(req.params.id, req.body.fromId, ctx)));
+router.delete('/accounts/:id', archive, run((req, ctx) => core.archiveAccount(req.params.id, ctx)));
+router.post('/accounts/:id/merge', archive, run((req, ctx) => core.mergeAccounts(req.params.id, req.body.fromId, ctx)));
 router.post('/contacts', write, run((req, ctx) => core.saveContact(null, req.body, ctx), 201));
 router.put('/contacts/:id', write, run((req, ctx) => core.saveContact(req.params.id, req.body, ctx)));
 router.delete('/contacts/:id', write, run((req, ctx) => core.archiveContact(req.params.id, ctx)));
@@ -163,7 +167,7 @@ router.get('/deals', run(async (req) => {
   const status = ['WON', 'LOST'].includes(q(req, 'status')) ? q(req, 'status') : 'OPEN';
   return core.scoreDeals({ status, ...(/^[a-f\d]{24}$/i.test(q(req, 'ownerId')) ? { ownerId: q(req, 'ownerId') } : {}) });
 }));
-router.post('/deals', write, run((req, ctx) => core.createDeal(req.body, ctx), 201));
+router.post('/deals', deal, run((req, ctx) => core.createDeal(req.body, ctx), 201));
 router.get('/deals/:id', run(async (req, ctx) => {
   const [deal] = await core.scoreDeals({ _id: core.oid(req.params.id, 'deal') });
   if (!deal) throw ApiError.notFound('Deal not found');
@@ -177,16 +181,16 @@ router.get('/deals/:id', run(async (req, ctx) => {
   const talks = activities.filter((a) => core.CONTACT_TYPES.includes(a.type));
   return { deal, account, contacts: contacts.map((c) => ({ ...c, strength: relationship(talks.filter((t) => String(t.contactId) === String(c._id)), now) })), activities, staffing: staff, actions, sites };
 }));
-router.put('/deals/:id', write, run((req, ctx) => core.updateDeal(req.params.id, req.body, ctx)));
-router.delete('/deals/:id', manage, run((req, ctx) => core.archiveDeal(req.params.id, ctx)));
-router.post('/deals/:id/move', write, run((req, ctx) => core.moveDeal(req.params.id, req.body.stage, req.body.from, ctx)));
-router.post('/deals/:id/win', write, run((req, ctx) => core.closeDeal(req.params.id, 'WON', req.body, ctx)));
-router.post('/deals/:id/lose', write, run((req, ctx) => core.closeDeal(req.params.id, 'LOST', req.body, ctx)));
-router.post('/deals/:id/reopen', write, run((req, ctx) => core.reopenDeal(req.params.id, ctx)));
-router.post('/deals/:id/quote', write, run((req, ctx) => erp.createQuote(req.params.id, req.body, ctx), 201));
+router.put('/deals/:id', deal, run((req, ctx) => core.updateDeal(req.params.id, req.body, ctx)));
+router.delete('/deals/:id', archive, run((req, ctx) => core.archiveDeal(req.params.id, ctx)));
+router.post('/deals/:id/move', deal, run((req, ctx) => core.moveDeal(req.params.id, req.body.stage, req.body.from, ctx)));
+router.post('/deals/:id/win', close, run((req, ctx) => core.closeDeal(req.params.id, 'WON', req.body, ctx)));
+router.post('/deals/:id/lose', close, run((req, ctx) => core.closeDeal(req.params.id, 'LOST', req.body, ctx)));
+router.post('/deals/:id/reopen', close, run((req, ctx) => core.reopenDeal(req.params.id, ctx)));
+router.post('/deals/:id/quote', deal, run((req, ctx) => erp.createQuote(req.params.id, req.body, ctx), 201));
 router.get('/deals/:id/handoff', run((req, ctx) => erp.handoffPreview(req.params.id, ctx)));
-router.post('/deals/:id/handoff', write, run((req, ctx) => erp.runHandoff(req.params.id, req.body, ctx)));
-router.post('/deals/:id/draft', write, run((req, ctx) => ai.draftMessage(req.params.id, req.body, ctx), 201));
+router.post('/deals/:id/handoff', authorize(CRM_HANDOFF), run((req, ctx) => erp.runHandoff(req.params.id, req.body, ctx)));
+router.post('/deals/:id/draft', deal, run((req, ctx) => ai.draftMessage(req.params.id, req.body, ctx), 201));
 router.get('/deals/:id/brief', run((req) => ai.meetingBrief(req.params.id)));
 router.post('/drafts', write, run(async (req, ctx) => {
   const ids = Array.isArray(req.body.dealIds) ? [...new Set(req.body.dealIds.map(String))].slice(0, 25) : []; let made = 0; const skipped: string[] = [];

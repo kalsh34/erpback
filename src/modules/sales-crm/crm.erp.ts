@@ -159,7 +159,7 @@ export async function importFromErp(ctx: Ctx) {
 
 // ── One-click proforma ─────────────────────────────────────────────────────
 export async function createQuote(dealId: unknown, input: Record<string, any>, ctx: Ctx) {
-  need(ctx, 'create proformas', PERMISSIONS.SERVICE_MANAGE, PERMISSIONS.PROFORMA_ISSUE);
+  need(ctx, 'create proformas', PERMISSIONS.PROFORMA_WRITE);
   const deal = await liveDeal(dealId);
   if (deal.status !== 'OPEN') throw ApiError.badRequest('This deal is closed');
   if (!deal.needs.length) throw ApiError.badRequest('Add the guard posts this client needs first');

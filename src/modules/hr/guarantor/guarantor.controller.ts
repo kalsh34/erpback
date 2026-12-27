@@ -26,7 +26,7 @@ export const create = async (req: Request, res: Response, next: NextFunction) =>
   try {
     const user = (req as any).user;
     const data = await GuarantorService.create(req.body, {
-      userId: user._id,
+      userId: user.userId,
       ip: req.ip,
       userAgent: req.get('user-agent'),
     });
@@ -38,7 +38,7 @@ export const update = async (req: Request, res: Response, next: NextFunction) =>
   try {
     const user = (req as any).user;
     const data = await GuarantorService.update(req.params.id, req.body, {
-      userId: user._id,
+      userId: user.userId,
       ip: req.ip,
       userAgent: req.get('user-agent'),
     });
@@ -49,8 +49,8 @@ export const update = async (req: Request, res: Response, next: NextFunction) =>
 export const verify = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = (req as any).user;
-    const data = await GuarantorService.verify(req.params.id, user._id, {
-      userId: user._id,
+    const data = await GuarantorService.verify(req.params.id, user.userId, {
+      userId: user.userId,
       ip: req.ip,
       userAgent: req.get('user-agent'),
     });
@@ -62,7 +62,7 @@ export const reject = async (req: Request, res: Response, next: NextFunction) =>
   try {
     const user = (req as any).user;
     const data = await GuarantorService.reject(req.params.id, req.body.reason, {
-      userId: user._id,
+      userId: user.userId,
       ip: req.ip,
       userAgent: req.get('user-agent'),
     });
@@ -74,7 +74,7 @@ export const remove = async (req: Request, res: Response, next: NextFunction) =>
   try {
     const user = (req as any).user;
     await GuarantorService.delete(req.params.id, {
-      userId: user._id,
+      userId: user.userId,
       ip: req.ip,
       userAgent: req.get('user-agent'),
     });

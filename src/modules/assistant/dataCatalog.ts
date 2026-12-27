@@ -199,9 +199,9 @@ function renderEntry(entry: CatalogEntry): string {
 }
 
 /** Question-relevant, role-scoped catalog used in the system prompt. */
-export function catalogPromptFor(role: UserRole, question: string): string {
+export function catalogPromptFor(role: UserRole, question: string, permissions?: readonly string[]): string {
   const catalog = getCatalog();
-  const allowed = allowedCollectionsFor(role).filter((name) => catalog.has(name)).sort();
+  const allowed = allowedCollectionsFor(role, permissions).filter((name) => catalog.has(name)).sort();
   const questionWords = searchWords(question);
 
   const ranked = allowed

@@ -1,8 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { ModuleReportsService } from './reports2.service';
-import { UserRole } from '../../types';
-import { roleCanReadReport, ReportKey } from './reportScopes';
-import { ApiError } from '../../common/ApiError';
+import { assertReportScope, ReportKey, ReportReader } from './reportScopes';
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
@@ -11,12 +9,9 @@ const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : unde
  * every endpoint in this controller. `report.read` opens the reports module;
  * WHICH module report a role may read is decided by REPORT_ROLES.
  */
-function requireReportRole(req: Request, report: ReportKey): UserRole {
-  const role = req.user?.role as UserRole | undefined;
-  if (!role || !roleCanReadReport(role, report)) {
-    throw ApiError.forbidden(`Role '${role ?? 'UNKNOWN'}' is not authorized to read the '${report}' report`);
-  }
-  return role;
+function requireReportRole(req: Request, report: ReportKey): ReportReader {
+  assertReportScope(req.user, report);
+  return req.user;
 }
 
 export class Reports2Controller {

@@ -8,7 +8,7 @@ const router = Router();
 
 router.use(authenticate);
 
-router.get('/', authorize(PERMISSIONS.SETTINGS_READ), PurchaseSettingsController.get);
-router.put('/', authorize(PERMISSIONS.SETTINGS_UPDATE), PurchaseSettingsController.update);
+router.get('/', authorize(PERMISSIONS.PURCHASE_READ, PERMISSIONS.SETTINGS_READ, PERMISSIONS.PURCHASE_SETTINGS), PurchaseSettingsController.get);
+router.put('/', authorize(PERMISSIONS.PURCHASE_SETTINGS), PurchaseSettingsController.update);
 
 export default router;

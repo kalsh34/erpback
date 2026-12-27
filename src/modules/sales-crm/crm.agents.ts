@@ -195,8 +195,8 @@ export async function decide(id: unknown, approve: boolean, ctx: Ctx) {
   if (!a) throw ApiError.notFound('Suggestion not found');
   if (a.status !== 'PROPOSED') throw ApiError.conflict('Someone already decided on this suggestion');
   if (!approve) return (await CrmAgentAction.findOneAndUpdate({ _id: a._id, status: 'PROPOSED' }, { status: 'DISMISSED', decidedBy: ctx.userId || null, decidedAt: new Date() }, { new: true })) ?? a;
-  if (a.kind === 'MERGE_ACCOUNTS') need(ctx, 'merge clients', PERMISSIONS.CRM_MANAGE);
-  if (a.kind === 'CREATE_PROFORMA_DRAFT') need(ctx, 'create proformas', PERMISSIONS.SERVICE_MANAGE, PERMISSIONS.PROFORMA_ISSUE);
+  if (a.kind === 'MERGE_ACCOUNTS') need(ctx, 'merge clients', PERMISSIONS.CRM_ARCHIVE);
+  if (a.kind === 'CREATE_PROFORMA_DRAFT') need(ctx, 'create proformas', PERMISSIONS.PROFORMA_WRITE);
   return carryOut(a, ctx, false);
 }
 

@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import app from '../src/app';
 import { Employee } from '../src/models/Employee';
+import { AccessPolicy } from '../src/models/AccessPolicy';
 import { User } from '../src/models/User';
 import { Site } from '../src/models/Site';
 import { Contract } from '../src/models/Contract';
@@ -21,6 +22,8 @@ async function main() {
   const database = `guard_pension_check_${Date.now()}`;
   // Never use the configured employee database or copy personal employee data.
   await mongoose.connect(`mongodb://127.0.0.1:27029/${database}?replicaSet=guardE2e`, { serverSelectionTimeoutMS: 5000 });
+  // One admin runs the whole payroll here; the two-person rule has its own suite (accountAccess).
+  await AccessPolicy.create({ twoPersonRule: false });
   registerCorePermissions(); registerHRPermissions(); registerPayrollPermissions();
   await Promise.all(Object.values(mongoose.models).map(model => model.init()));
   const admin = await User.create({ email: 'pension-check@vital-test.invalid', password: await bcrypt.hash('PensionOnly-Test-2026!', 10), firstName: 'Pension', lastName: 'Test', role: 'SUPER_ADMIN' });

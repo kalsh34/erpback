@@ -85,7 +85,7 @@ function sanitizeOptions(raw: unknown): ImportOptions {
 }
 
 // ── POST /excel ─────────────────────────────────────────────────────────────
-router.post('/excel', authorize(PERMISSIONS.EMPLOYEE_CREATE), upload.single('file'), (req: Request, res: Response, next: NextFunction) => {
+router.post('/excel', authorize(PERMISSIONS.EMPLOYEE_IMPORT), upload.single('file'), (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!req.file) {
       res.status(400).json({ success: false, message: 'No file provided' });
@@ -103,7 +103,7 @@ router.post('/excel', authorize(PERMISSIONS.EMPLOYEE_CREATE), upload.single('fil
 });
 
 // ── POST /preview (dry run, no writes) ─────────────────────────────────────
-router.post('/preview', authorize(PERMISSIONS.EMPLOYEE_CREATE), expressJsonOnly, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/preview', authorize(PERMISSIONS.EMPLOYEE_IMPORT), expressJsonOnly, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const payload = (req.body || {}) as PreviewPayload;
     const sheets = sanitizeSheets(payload.sheets);
@@ -123,7 +123,7 @@ router.post('/preview', authorize(PERMISSIONS.EMPLOYEE_CREATE), expressJsonOnly,
 });
 
 // ── POST /commit ───────────────────────────────────────────────────────────
-router.post('/commit', authorize(PERMISSIONS.EMPLOYEE_CREATE), expressJsonOnly, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/commit', authorize(PERMISSIONS.EMPLOYEE_IMPORT), expressJsonOnly, async (req: Request, res: Response, next: NextFunction) => {
   const createdDocs: { model: any; id: any }[] = [];
   try {
     const payload = (req.body || {}) as PreviewPayload & { fileName?: string };

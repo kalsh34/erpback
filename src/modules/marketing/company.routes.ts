@@ -15,8 +15,8 @@ router.use(authenticate);
 // ROLE_MANDATORY_DENIES entries for both permissions.
 router.get('/', authorize(PERMISSIONS.SERVICE_READ), ProformaCompanyController.getAll);
 router.get('/:id', authorize(PERMISSIONS.SERVICE_READ), ProformaCompanyController.getById);
-router.post('/', authorize(PERMISSIONS.SERVICE_MANAGE, PERMISSIONS.PROFORMA_ISSUE), ProformaCompanyController.create);
-router.put('/:id', authorize(PERMISSIONS.SERVICE_MANAGE, PERMISSIONS.PROFORMA_ISSUE), ProformaCompanyController.update);
-router.post('/:id/deactivate', authorize(PERMISSIONS.SERVICE_MANAGE, PERMISSIONS.PROFORMA_ISSUE), ProformaCompanyController.deactivate);
+router.post('/', authorize(PERMISSIONS.PROFORMA_CLIENT), ProformaCompanyController.create);
+router.put('/:id', authorize(PERMISSIONS.PROFORMA_CLIENT), ProformaCompanyController.update);
+router.post('/:id/deactivate', authorize(PERMISSIONS.PROFORMA_CLIENT), ProformaCompanyController.deactivate);
 
 export default router;

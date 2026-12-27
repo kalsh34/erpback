@@ -1,7 +1,7 @@
 import { ApiError } from '../../common/ApiError';
 import { sameSoundAmharic, soundKey } from '../../common/amharic';
 import { UserRole } from '../../types';
-import { QUERY_LIMITS, isCollectionAllowed, readNames, runReadOnlyQuery } from './queryGuard';
+import { QUERY_LIMITS, allowedCollectionsFor, isCollectionAllowed, readNames, runReadOnlyQuery } from './queryGuard';
 import { Concept, Parsed, Period, amharicForms, followUp, lastDay, looksLikeFollowUp, monthName, shiftDays, shiftMonth, understand } from './understand';
 
 /**
@@ -122,45 +122,46 @@ async function profile(c: Ctx): Promise<Reply> {
 
 // ── Sites and clients ──────────────────────────────────────────────────────
 /** Guards now assigned to each site: real assignments of active guards, not the number typed on the site. */
-const withAssigned = [{ $lookup: { from: 'primarysiteassignments', localField: '_id', foreignField: 'siteId', pipeline: [{ $match: { isCurrent: true } }, { $lookup: { from: 'employees', localField: 'guardId', foreignField: '_id', pipeline: [{ $match: { status: ACTIVE } }, { $project: { _id: 1 } }], as: 'e' } }, { $match: { 'e.0': { $exists: true } } }, { $group: { _id: '$guardId' } }], as: 'g' } }, { $addFields: { assigned: { $size: '$g' }, agreed: { $ifNull: ['$agreedManpower', 0] } } }];
+/** Guards placed at each site. Without the right to read people, placements are counted as they stand. */
+const withAssigned = (c: Ctx): Row[] => [{ $lookup: { from: 'primarysiteassignments', localField: '_id', foreignField: 'siteId', pipeline: [{ $match: { isCurrent: true } }, ...(may(c, 'employees') ? [{ $lookup: { from: 'employees', localField: 'guardId', foreignField: '_id', pipeline: [{ $match: { status: ACTIVE } }, { $project: { _id: 1 } }], as: 'e' } }, { $match: { 'e.0': { $exists: true } } }] : []), { $group: { _id: '$guardId' } }], as: 'g' } }, { $addFields: { assigned: { $size: '$g' }, agreed: { $ifNull: ['$agreedManpower', 0] } } }];
 const siteColumns = (c: Ctx) => ({ _id: 0, [h(c, 'site')]: '$siteName', [h(c, 'code')]: '$siteCode', [h(c, 'assigned')]: '$assigned', [h(c, 'agreed')]: '$agreed' });
 
 async function guardsPerSite(c: Ctx): Promise<Reply> {
   const match: Row = { status: 'ACTIVE', ...(c.company ? { companyId: c.company.id } : {}), ...(c.city ? { city: c.city } : {}) };
-  const { rows, total } = await run(c, 'sites', ['Guards per site', 'ጠባቂዎች በየሳይቱ'], [{ $match: match }, ...withAssigned, { $sort: { assigned: has(c, 'low') ? 1 : -1, siteName: 1 } }, { $limit: c.q.limit || 200 }, { $project: siteColumns(c) }]);
+  const { rows, total } = await run(c, 'sites', ['Guards per site', 'ጠባቂዎች በየሳይቱ'], [{ $match: match }, ...withAssigned(c), { $sort: { assigned: has(c, 'low') ? 1 : -1, siteName: 1 } }, { $limit: c.q.limit || 200 }, { $project: siteColumns(c) }]);
   if (!rows.length) return { text: t(c, 'There are no active sites.', 'ንቁ ሳይት የለም።') };
   const first = rows[0]; const best = rows.filter((r) => r[h(c, 'assigned')] === first[h(c, 'assigned')]);
   const names = best.slice(0, 3).map((r) => r[h(c, 'site')]).join(', ') + (best.length > 3 ? t(c, ` and ${best.length - 3} more`, ` እና ሌሎች ${best.length - 3}`) : '');
   return { text: t(c, `${names} ${best.length > 1 ? 'have' : 'has'} the ${has(c, 'low') ? 'fewest' : 'most'} guards: ${n(first[h(c, 'assigned')])}${best.length > 1 ? ' each' : ''}. ${upper(many(total, 'active site'))} ${total === 1 ? 'is' : 'are'} listed.`, `${has(c, 'low') ? 'ጥቂት' : 'ብዙ'} ጠባቂ ያለው፦ ${names} (${n(first[h(c, 'assigned')])})። ${n(total)} ንቁ ሳይቶች ተዘርዝረዋል።`), next: [t(c, 'Which sites are short of guards?', 'የጠባቂ እጥረት ያለባቸው ሳይቶች የትኞቹ ናቸው?'), t(c, 'Which guards have no site?', 'ሳይት የሌላቸው ጠባቂዎች እነማን ናቸው?')] };
 }
 async function emptySites(c: Ctx): Promise<Reply> {
-  const { total } = await run(c, 'sites', ['Sites with no guards', 'ጠባቂ የሌላቸው ሳይቶች'], [{ $match: { status: 'ACTIVE' } }, ...withAssigned, { $match: { assigned: 0 } }, { $sort: { siteName: 1 } }, { $project: siteColumns(c) }]);
+  const { total } = await run(c, 'sites', ['Sites with no guards', 'ጠባቂ የሌላቸው ሳይቶች'], [{ $match: { status: 'ACTIVE' } }, ...withAssigned(c), { $match: { assigned: 0 } }, { $sort: { siteName: 1 } }, { $project: siteColumns(c) }]);
   return { text: total ? t(c, `${upper(many(total, 'active site'))} ${total === 1 ? 'has' : 'have'} no guard assigned.`, `${n(total)} ንቁ ሳይቶች ጠባቂ አልተመደበላቸውም።`) : t(c, 'Every active site has at least one guard assigned.', 'ሁሉም ንቁ ሳይቶች ቢያንስ አንድ ጠባቂ አላቸው።'), next: sitesNext(c).slice(0, 2) };
 }
 async function shortSites(c: Ctx): Promise<Reply> {
-  const { rows, total } = await run(c, 'sites', ['Sites short of guards', 'እጥረት ያለባቸው ሳይቶች'], [{ $match: { status: 'ACTIVE', ...(c.company ? { companyId: c.company.id } : {}), ...(c.site ? { _id: c.site.id } : {}) } }, ...withAssigned, { $addFields: { gap: { $subtract: ['$agreed', '$assigned'] } } }, { $match: { gap: { $gt: 0 } } }, { $sort: { gap: -1, siteName: 1 } }, { $project: { ...siteColumns(c), [h(c, 'missing')]: '$gap' } }]);
+  const { rows, total } = await run(c, 'sites', ['Sites short of guards', 'እጥረት ያለባቸው ሳይቶች'], [{ $match: { status: 'ACTIVE', ...(c.company ? { companyId: c.company.id } : {}), ...(c.site ? { _id: c.site.id } : {}) } }, ...withAssigned(c), { $addFields: { gap: { $subtract: ['$agreed', '$assigned'] } } }, { $match: { gap: { $gt: 0 } } }, { $sort: { gap: -1, siteName: 1 } }, { $project: { ...siteColumns(c), [h(c, 'missing')]: '$gap' } }]);
   const gap = rows.reduce((s, r) => s + r[h(c, 'missing')], 0);
   return { text: rows.length ? t(c, `${upper(many(total, 'site'))} ${total === 1 ? 'has' : 'have'} fewer guards assigned than agreed: ${many(gap, 'guard')} missing in total. The biggest gap is ${rows[0][h(c, 'site')]} (${rows[0][h(c, 'missing')]}).`, `${n(total)} ሳይቶች ከስምምነቱ ያነሰ ጠባቂ አላቸው፤ በድምሩ ${n(gap)} ጠባቂ ይጎድላል። ትልቁ እጥረት፦ ${rows[0][h(c, 'site')]} (${rows[0][h(c, 'missing')]})።`) : t(c, `${c.site ? c.site.name : 'Every active site'} has at least the agreed number of guards assigned.`, `${c.site ? c.site.name : 'ሁሉም ንቁ ሳይቶች'} የተስማሙበት የጠባቂ ብዛት ተመድቦላቸዋል።`), next: [t(c, 'Which guards have no site?', 'ሳይት የሌላቸው ጠባቂዎች እነማን ናቸው?'), t(c, 'Guards per site', 'ጠባቂዎች በየሳይቱ')] };
 }
 async function siteDetail(c: Ctx): Promise<Reply> {
-  const { rows } = await run(c, 'sites', ['Site', 'ሳይት'], [{ $match: { _id: c.site!.id } }, ...withAssigned, { $project: { _id: 0, siteName: 1, siteCode: 1, status: 1, assigned: 1, agreed: 1, client: 1, location: 1, ends: day('$agreementEndDate') } }], false);
+  const { rows } = await run(c, 'sites', ['Site', 'ሳይት'], [{ $match: { _id: c.site!.id } }, ...withAssigned(c), { $project: { _id: 0, siteName: 1, siteCode: 1, status: 1, assigned: 1, agreed: 1, client: 1, location: 1, ends: day('$agreementEndDate') } }], false);
   const s = rows[0]; if (!s) return { text: t(c, 'That site no longer exists.', 'ይህ ሳይት የለም።') };
   const e: Row = { status: ACTIVE }; if (has(c, 'female') !== has(c, 'male')) e.gender = has(c, 'female') ? 'FEMALE' : 'MALE';
-  const g = await run(c, 'primarysiteassignments', ['Guards at this site', 'በዚህ ሳይት ያሉ ጠባቂዎች'], [{ $match: { siteId: c.site!.id, isCurrent: true } }, { $sort: { isPrimary: -1 } }, { $group: { _id: '$guardId', role: { $first: '$role' } } }, { $lookup: { from: 'employees', localField: '_id', foreignField: '_id', pipeline: [{ $match: e }], as: 'e' } }, { $unwind: '$e' }, { $sort: { role: -1, 'e.firstName': 1 } }, { $project: { ...personColumns(c, 'e.'), [h(c, 'role')]: '$role' } }]);
+  const g = !may(c, 'primarysiteassignments', 'employees') ? { total: 0 } : await run(c, 'primarysiteassignments', ['Guards at this site', 'በዚህ ሳይት ያሉ ጠባቂዎች'], [{ $match: { siteId: c.site!.id, isCurrent: true } }, { $sort: { isPrimary: -1 } }, { $group: { _id: '$guardId', role: { $first: '$role' } } }, { $lookup: { from: 'employees', localField: '_id', foreignField: '_id', pipeline: [{ $match: e }], as: 'e' } }, { $unwind: '$e' }, { $sort: { role: -1, 'e.firstName': 1 } }, { $project: { ...personColumns(c, 'e.'), [h(c, 'role')]: '$role' } }]);
   const some = e.gender ? t(c, ` ${n(g.total)} of them ${g.total === 1 ? 'is' : 'are'} ${e.gender === 'FEMALE' ? 'female' : 'male'}.`, ` ከእነሱ ${n(g.total)} ${e.gender === 'FEMALE' ? 'ሴት' : 'ወንድ'} ናቸው።`) : '';
   return { text: t(c, `${s.siteName} (${s.siteCode}, ${status(c, s.status)}) has ${many(s.assigned, 'guard')} assigned, ${n(s.agreed)} agreed${s.agreed > s.assigned ? `, so ${n(s.agreed - s.assigned)} missing` : ''}.${some}${s.client ? ` Client: ${s.client}.` : ''}${s.location ? ` Location: ${s.location}.` : ''}${s.ends ? ` Agreement ends on ${s.ends}.` : has(c, 'expiry', 'agreement') ? ' No agreement end date is registered.' : ''}`, `${s.siteName} (${s.siteCode}፣ ${status(c, s.status)})፦ ${n(s.assigned)} ጠባቂዎች ተመድበዋል፣ ስምምነቱ ${n(s.agreed)} ነው${s.agreed > s.assigned ? `፤ ${n(s.agreed - s.assigned)} ይጎድላል` : ''}።${some}${s.client ? ` ደንበኛ፦ ${s.client}።` : ''}${s.ends ? ` ስምምነቱ የሚያበቃው፦ ${s.ends}።` : ''}`),
     next: [t(c, `Attendance at ${s.siteName} this month`, `የ${s.siteName} ክትትል በዚህ ወር`), t(c, 'Which sites are short of guards?', 'የጠባቂ እጥረት ያለባቸው ሳይቶች የትኞቹ ናቸው?')] };
 }
 async function companyDetail(c: Ctx): Promise<Reply> {
   const { rows } = await run(c, 'companies', ['Client', 'ደንበኛ'], [{ $match: { _id: c.company!.id } }, { $project: { _id: 0, name: 1, status: 1, phone: 1, contactPerson: 1, ends: day('$agreementEndDate') } }], false); const co = rows[0];
-  const s = await run(c, 'sites', ['Sites of this client', 'የዚህ ደንበኛ ሳይቶች'], [{ $match: { companyId: c.company!.id } }, ...withAssigned, { $sort: { siteName: 1 } }, { $project: siteColumns(c) }]); const guards = s.rows.reduce((x, r) => x + r[h(c, 'assigned')], 0);
+  const s = await run(c, 'sites', ['Sites of this client', 'የዚህ ደንበኛ ሳይቶች'], [{ $match: { companyId: c.company!.id } }, ...withAssigned(c), { $sort: { siteName: 1 } }, { $project: siteColumns(c) }]); const guards = s.rows.reduce((x, r) => x + r[h(c, 'assigned')], 0);
   return { text: t(c, `${co.name} is ${status(c, co.status)}, with ${many(s.total, 'site')} and ${many(guards, 'guard place')} filled.${co.contactPerson ? ` Contact: ${co.contactPerson}${co.phone ? `, ${co.phone}` : ''}.` : ''}${co.ends ? ` Agreement ends on ${co.ends}.` : has(c, 'expiry', 'agreement') ? ' No agreement end date is registered.' : ''}`, `${co.name}፦ ${status(c, co.status)}፣ ${n(s.total)} ሳይቶች እና ${n(guards)} የተመደቡ ጠባቂዎች።${co.ends ? ` ስምምነቱ የሚያበቃው፦ ${co.ends}።` : ''}`), next: [t(c, 'Which agreements end soon?', 'በቅርቡ የሚያበቁ ስምምነቶች የትኞቹ ናቸው?')] };
 }
 async function sites(c: Ctx): Promise<Reply> {
   const st = has(c, 'suspended') ? 'SUSPENDED' : has(c, 'inactive') ? 'INACTIVE' : 'ACTIVE'; const match: Row = { status: st, ...(c.city ? { city: c.city } : {}) }; const label: [string, string] = ['Sites', 'ሳይቶች'];
   if (has(c, 'city') && !c.city) { const { rows } = await run(c, 'sites', label, [{ $match: match }, { $group: { _id: orEmpty('$city'), total: { $sum: 1 } } }, { $sort: { total: -1 } }, { $project: { _id: 0, [H.group[c.am ? 1 : 0]]: '$_id', [h(c, 'total')]: '$total' } }]); return { text: t(c, `Active sites are in ${many(rows.length, 'city', 'cities')}.`, `ንቁ ሳይቶች በ${n(rows.length)} ከተሞች አሉ።`), next: sitesNext(c) }; }
   const total = await count(c, 'sites', label, match); const all = await count(c, 'sites', label, {});
-  if (total && (has(c, 'list') || !has(c, 'count') || total <= 10)) await run(c, 'sites', label, [{ $match: match }, ...withAssigned, { $sort: { siteName: 1 } }, { $limit: 50 }, { $project: siteColumns(c) }]);
+  if (total && (has(c, 'list') || !has(c, 'count') || total <= 10)) await run(c, 'sites', label, [{ $match: match }, ...withAssigned(c), { $sort: { siteName: 1 } }, { $limit: 50 }, { $project: siteColumns(c) }]);
   return { text: t(c, `There ${total === 1 ? 'is' : 'are'} ${n(total)} ${status(c, st)} ${total === 1 ? 'site' : 'sites'}${c.city ? ` in ${c.city}` : ''}. ${n(all)} are registered in total.`, `${n(total)} ${status(c, st)} ሳይቶች${c.city ? ` በ${c.city}` : ''} አሉ። በጠቅላላ ${n(all)} ተመዝግበዋል።`), next: sitesNext(c) };
 }
 const sitesNext = (c: Ctx) => [t(c, 'Which sites are short of guards?', 'የጠባቂ እጥረት ያለባቸው ሳይቶች የትኞቹ ናቸው?'), t(c, 'Which sites have the most guards?', 'ብዙ ጠባቂ ያላቸው ሳይቶች የትኞቹ ናቸው?'), t(c, 'Which agreements end soon?', 'በቅርቡ የሚያበቁ ስምምነቶች የትኞቹ ናቸው?')];
@@ -459,7 +460,7 @@ export const addisToday = (now = new Date()) => new Date(now.getTime() + 3 * 3_6
 export async function answerBuiltIn(input: { question: string; previous?: string; role: UserRole; permissions?: readonly string[]; language?: string; today?: string; onStep?: (s: string) => void }): Promise<BuiltIn> {
   const today = input.today ?? addisToday(); const am = input.language === 'am' || /[\u1200-\u137f]/.test(input.question); let q = understand(input.question, today);
   const c: Ctx = { q, role: input.role, permissions: input.permissions, am, today, onStep: input.onStep, traces: [], applied: [], unknown: [] };
-  if (!isCollectionAllowed(input.role, 'employees') && !isCollectionAllowed(input.role, 'sites')) throw ApiError.forbidden(t(c, 'Your account cannot use the assistant.', 'ይህን አጋዥ ለመጠቀም ፈቃድ የለዎትም።'));
+  if (!allowedCollectionsFor(input.role, input.permissions).length) throw ApiError.forbidden(t(c, 'Your account cannot use the assistant.', 'ይህን አጋዥ ለመጠቀም ፈቃድ የለዎትም።'));
   if (input.previous && (looksLikeFollowUp(q.text) || ![...q.concepts].some((x) => !['count', 'list', 'top', 'low', 'active', 'inactive', 'female', 'male', 'net', 'gross', 'open', 'overdue'].includes(x)) && (q.period || q.words.length || q.concepts.size))) { q = followUp(q, understand(input.previous, today)); c.q = q; }
   try {
     await names(c); const r = await route(c);

@@ -11,16 +11,18 @@ import { RotationAssignment } from '../../../models/RotationAssignment';
 import { Rotation } from '../../../models/Rotation';
 import { SitePriceHistory } from '../../../models/SitePriceHistory';
 import { ApiError } from '../../../common/ApiError';
+import { sitesOrNames } from '../../../core/access/lookup';
+import { statusNeeds } from '../../../core/access/within';
 
 const router = Router();
 router.use(authenticate);
 
-router.get('/', authorize(PERMISSIONS.SITE_READ), SiteController.getAll);
+router.get('/', sitesOrNames, SiteController.getAll);
 router.get('/:id', authorize(PERMISSIONS.SITE_READ), SiteController.getById);
 router.post('/', authorize(PERMISSIONS.SITE_CREATE), SiteController.create);
-router.put('/:id', authorize(PERMISSIONS.SITE_UPDATE), SiteController.update);
-router.delete('/:id/permanent', authorize(PERMISSIONS.SITE_UPDATE), SiteController.deletePermanent);
-router.delete('/:id', authorize(PERMISSIONS.SITE_UPDATE), SiteController.delete);
+router.put('/:id', authorize(PERMISSIONS.SITE_UPDATE), statusNeeds(Site, PERMISSIONS.SITE_DELETE), SiteController.update);
+router.delete('/:id/permanent', authorize(PERMISSIONS.SITE_ERASE), SiteController.deletePermanent);
+router.delete('/:id', authorize(PERMISSIONS.SITE_DELETE), SiteController.delete);
 
 router.get('/:id/detail', authorize(PERMISSIONS.SITE_READ), async (req: Request, res: Response, next: NextFunction) => {
   try {

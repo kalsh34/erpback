@@ -33,7 +33,7 @@ const upload = multer({
 const router = Router();
 router.use(authenticate);
 
-router.post('/', authorize(PERMISSIONS.EMPLOYEE_CREATE, PERMISSIONS.EMPLOYEE_UPDATE), upload.single('file'), async (req, res, next) => {
+router.post('/', authorize(PERMISSIONS.EMPLOYEE_CREATE, PERMISSIONS.EMPLOYEE_UPDATE, PERMISSIONS.GUARANTOR_MANAGE), upload.single('file'), async (req, res, next) => {
   try {
     if (!req.file) { res.status(400).json({ success: false, message: 'No file provided' }); return; }
     const { entityType, entityId, title, description } = req.body;

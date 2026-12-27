@@ -189,7 +189,9 @@ export function understand(question: string, today: string): Parsed {
   const period = readPeriod(text, today, concepts.has('expiry'));
   if (/\bneeds? (more |extra |additional )?(guards?|people|staff|manpower)\b/.test(text)) concepts.add('short');
   const n = text.match(/\b(?:top|first|highest|lowest)\s+(\d{1,2})\b/) ?? (concepts.has('top') || concepts.has('low') ? text.match(/(?:^| )(\d{1,2})(?= |$)(?! (?:day|week|month|year|ቀን|ቀና|ሳምን|ወር|ወራ))/) : null);
-  const words = typed.filter((w, i) => { if (/[\u1200-\u137f]/.test(w)) return !AM.some(([stem, k]) => stem.test(w) && !(k === 'help' && w.startsWith('የ'))) && !PLAIN_STEMS.some((x) => x.test(w)); return !/^\d{1,2}$|^20\d\d$/.test(w) && fixed[i] === w && !EN.has(w) && !PLAIN.has(w) && w.length > 1; });
+  // "next 400 days", "more than 10000": an amount, never a code.
+  const amounts = new Set([...text.matchAll(/(\d+)(?= (?:days?|weeks?|months?|years?|ቀን|ቀና|ሳምን|ወር|ወራ))|(?:than|over|under|above|below|least|most) (\d+)|ከ(\d+) (?:በላይ|በታች)/g)].map((m) => m[1] ?? m[2] ?? m[3]));
+  const words = typed.filter((w, i) => { if (amounts.has(w)) return false; if (/[\u1200-\u137f]/.test(w)) return !AM.some(([stem, k]) => stem.test(w) && !(k === 'help' && w.startsWith('የ'))) && !PLAIN_STEMS.some((x) => x.test(w)); return !/^\d{1,2}$|^20\d\d$/.test(w) && fixed[i] === w && !EN.has(w) && !PLAIN.has(w) && w.length > 1; });
   return { text, concepts, period, limit: n ? Math.max(1, Number(n[1])) : 0, words, perGroup: /\bper\b|\bby\b|\beach\b|(^| )በየ(?!ካቲት)/.test(text) };
 }
 

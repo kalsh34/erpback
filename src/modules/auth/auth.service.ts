@@ -6,6 +6,7 @@ import { config } from '../../config/env';
 import { ApiError } from '../../common/ApiError';
 import { UserRole, Permission } from '../../types';
 import { computeEffectivePermissions } from '../../middleware/rbac';
+import { twoPersonRuleOn } from '../../models/AccessPolicy';
 
 interface LoginResult {
   user: Omit<IUser, 'password'>;
@@ -26,7 +27,8 @@ export class AuthService {
     }
 
     const hashedPassword = await bcrypt.hash(data.password, 12);
-    const user = await User.create({ ...data, password: hashedPassword });
+    // A new account can do nothing until an administrator grants it access.
+    const user = await User.create({ ...data, password: hashedPassword, accessSet: data.role !== UserRole.SUPER_ADMIN && data.role !== UserRole.GUARD });
     return user;
   }
 
@@ -61,7 +63,7 @@ export class AuthService {
     const userObj = user.toObject();
     const { password: _, ...userWithoutPassword } = userObj as any;
     return {
-      user: { ...userWithoutPassword, permissions: computeEffectivePermissions(user) } as unknown as IUser,
+      user: { ...userWithoutPassword, permissions: computeEffectivePermissions(user), twoPersonRule: await twoPersonRuleOn() } as unknown as IUser,
       token,
     };
   }
@@ -74,6 +76,7 @@ export class AuthService {
     return {
       ...user.toObject(),
       permissions: computeEffectivePermissions(user),
+      twoPersonRule: await twoPersonRuleOn(),
     };
   }
 

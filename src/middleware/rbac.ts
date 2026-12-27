@@ -1,10 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { ApiError } from '../common/ApiError';
-import { UserRole, ROLE_PERMISSIONS, ROLE_MANDATORY_DENIES, Permission, MODULE_ACCESS } from '../types';
+import { UserRole, ROLE_PERMISSIONS, ROLE_MANDATORY_DENIES, Permission, PERMISSIONS, MODULE_ACCESS } from '../types';
 import { getRolePermissions } from '../core/permissions/registry';
+import { ACCESS_SPLIT, ACTIONS, resolveActions, splitOldPermissions, withLookups } from '../core/access/catalog';
 
 export const authorize = (...allowedPermissions: Permission[]) => {
-  return (req: Request, _res: Response, next: NextFunction) => {
+  const check = (req: Request, _res: Response, next: NextFunction) => {
     if (!req.user) {
       return next(ApiError.unauthorized());
     }
@@ -17,31 +18,54 @@ export const authorize = (...allowedPermissions: Permission[]) => {
     const hasPermission = allowedPermissions.some((perm) => userPermissions.includes(perm));
     
     if (!hasPermission) {
-      return next(ApiError.forbidden('Insufficient permissions'));
+      return next(ApiError.forbidden('Your account has not been given access to this. Ask an administrator.'));
     }
 
     next();
   };
+  // Lets the access test list what every route asks for.
+  return Object.assign(check, { needs: allowedPermissions });
 };
 
-/**
- * EFFECTIVE per-user permissions: the role's defaults (role map + module
- * registry), PLUS every module the admin granted the user, MINUS every module
- * the admin denied. Denies always win over grants and role defaults.
- */
-export function computeEffectivePermissions(user: {
+export interface AccessHolder {
   role: UserRole;
   moduleGrants?: string[] | null;
   moduleDenies?: string[] | null;
-}): Permission[] {
+  /** True once an administrator set this account up module by module, action by action. */
+  accessSet?: boolean | null;
+  accessModules?: string[] | null;
+  accessActions?: string[] | null;
+}
+
+/**
+ * EFFECTIVE per-user permissions.
+ *
+ * An account set up on the Account Management page has exactly the actions that
+ * were granted to it, inside the modules that were granted to it. Its role adds
+ * nothing. A Super Admin always has everything.
+ *
+ * An account nobody has set up yet keeps the older rule: the role's defaults
+ * (role map + module registry), PLUS granted modules, MINUS denied modules.
+ */
+export function computeEffectivePermissions(user: AccessHolder): Permission[] {
+  if (user.accessSet && user.role !== UserRole.SUPER_ADMIN) {
+    const granted = new Set<Permission>(resolveActions(user.role, user.accessModules ?? [], user.accessActions ?? []));
+    withLookups(granted);
+    granted.add(PERMISSIONS.ACCESS_CUSTOM);
+    return [...granted];
+  }
+
   const set = new Set<Permission>(getPermissionsForRole(user.role));
+  if (user.role === UserRole.SUPER_ADMIN) {
+    for (const action of ACTIONS.values()) if (action.module !== 'portal') set.add(action.key);
+  }
   for (const key of user.moduleGrants ?? []) {
     const mod = MODULE_ACCESS.find((m) => m.key === key);
     if (mod) mod.permissions.forEach((p) => set.add(p));
   }
   for (const key of user.moduleDenies ?? []) {
     const mod = MODULE_ACCESS.find((m) => m.key === key);
-    if (mod) mod.permissions.forEach((p) => set.delete(p));
+    if (mod) mod.permissions.forEach((p) => { set.delete(p); ACCESS_SPLIT[p]?.forEach((x) => set.delete(x)); });
   }
   // Module denies/grants only operate on whole-module bundles, so a single
   // bundle can mix permissions a role is meant to never hold (e.g. the
@@ -51,6 +75,8 @@ export function computeEffectivePermissions(user: {
   for (const forbidden of getMandatoryDeniedPermissions(user.role)) {
     set.delete(forbidden);
   }
+  splitOldPermissions(user.role, set);
+  withLookups(set);
   return [...set];
 }
 
@@ -66,8 +92,9 @@ export function getPermissionsForRole(role: UserRole): Permission[] {
   return [...new Set([...hardcodedPerms, ...registeredPerms])];
 }
 
-/** Programmatic permission check (used for configurable rules such as
- *  GUARD_ATTENDANCE_FUTURE — advance attendance entry). */
-export function hasPermission(role: UserRole, permission: Permission): boolean {
-  return getPermissionsForRole(role).includes(permission);
+/** Permission check inside a handler. Follows what the account was granted, never its role alone. */
+export function can(user: { role: UserRole; permissions?: readonly string[] } | undefined, ...wanted: Permission[]): boolean {
+  if (!user) return false;
+  const held = user.permissions ?? computeEffectivePermissions({ role: user.role });
+  return wanted.some((p) => held.includes(p));
 }

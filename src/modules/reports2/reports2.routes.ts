@@ -4,6 +4,7 @@ import { authenticate } from '../../middleware/auth';
 import { authorize } from '../../middleware/rbac';
 import { PERMISSIONS } from '../../types';
 
+
 const router = Router();
 router.use(authenticate);
 
@@ -22,12 +23,12 @@ router.use(authenticate);
  * user list (previously any REPORT_READ role, HR/Operations included, could
  * read both — DEF-M2).
  */
-router.get('/hr', authorize(PERMISSIONS.REPORT_READ), Reports2Controller.hr);
-router.get('/sites', authorize(PERMISSIONS.REPORT_READ), Reports2Controller.sites);
-router.get('/guards', authorize(PERMISSIONS.REPORT_READ), Reports2Controller.guards);
-router.get('/guard-attendance', authorize(PERMISSIONS.REPORT_READ), Reports2Controller.guardAttendance);
-router.get('/staff-attendance', authorize(PERMISSIONS.REPORT_READ), Reports2Controller.staffAttendance);
-router.get('/payroll', authorize(PERMISSIONS.REPORT_READ), Reports2Controller.payroll);
+router.get('/hr', authorize(PERMISSIONS.REPORT_HR), Reports2Controller.hr);
+router.get('/sites', authorize(PERMISSIONS.REPORT_SITES), Reports2Controller.sites);
+router.get('/guards', authorize(PERMISSIONS.REPORT_GUARDS), Reports2Controller.guards);
+router.get('/guard-attendance', authorize(PERMISSIONS.REPORT_GUARD_ATTENDANCE), Reports2Controller.guardAttendance);
+router.get('/staff-attendance', authorize(PERMISSIONS.REPORT_STAFF_ATTENDANCE), Reports2Controller.staffAttendance);
+router.get('/payroll', authorize(PERMISSIONS.REPORT_PAYROLL), Reports2Controller.payroll);
 router.get('/audit', authorize(PERMISSIONS.AUDIT_READ), Reports2Controller.audit);
 router.get('/users', authorize(PERMISSIONS.USER_READ), Reports2Controller.users);
 

@@ -3,6 +3,7 @@ import { StaffPayrollController } from './staffPayroll.controller';
 import { authenticate } from '../../middleware/auth';
 import { authorize } from '../../middleware/rbac';
 import { PERMISSIONS } from '../../types';
+import { secondPerson } from '../../core/access/secondPerson';
 
 const router = Router();
 router.use(authenticate);
@@ -27,14 +28,14 @@ router.get('/runs', authorize(READ), StaffPayrollController.listRuns);
 router.get('/runs/:id', authorize(READ), StaffPayrollController.getRun);
 router.post('/runs/:id/recalculate', authorize(CALCULATE), StaffPayrollController.recalculateRun);
 router.post('/runs/:id/submit', authorize(SUBMIT), StaffPayrollController.submitRun);
-router.post('/runs/:id/check', authorize(CHECK), StaffPayrollController.checkRun);
-router.post('/runs/:id/approve', authorize(APPROVE), StaffPayrollController.approveRun);
+router.post('/runs/:id/check', authorize(CHECK), secondPerson('staff payroll'), StaffPayrollController.checkRun);
+router.post('/runs/:id/approve', authorize(APPROVE), secondPerson('staff payroll'), StaffPayrollController.approveRun);
 router.post('/runs/:id/return', authorize(RETURN), StaffPayrollController.returnRun);
 router.post('/runs/:id/pay', authorize(PAY), StaffPayrollController.payRun);
 
-router.get('/runs/:id/export/bank', authorize(READ), StaffPayrollController.exportBank);
-router.get('/runs/:id/export/tax', authorize(READ), StaffPayrollController.exportTax);
-router.get('/runs/:id/export/pension', authorize(READ), StaffPayrollController.exportPension);
+router.get('/runs/:id/export/bank', authorize(PERMISSIONS.OFFICE_PAYROLL_EXPORT), StaffPayrollController.exportBank);
+router.get('/runs/:id/export/tax', authorize(PERMISSIONS.OFFICE_PAYROLL_EXPORT), StaffPayrollController.exportTax);
+router.get('/runs/:id/export/pension', authorize(PERMISSIONS.OFFICE_PAYROLL_EXPORT), StaffPayrollController.exportPension);
 
 router.get('/records/:id', authorize(READ), StaffPayrollController.getRecord);
 router.get('/records/:id/payslip', authorize(READ), StaffPayrollController.getPayslip);
@@ -49,7 +50,7 @@ router.post('/overtime', authorize(ENTER_OT), StaffPayrollController.saveOvertim
 router.post('/overtime/:id/cancel', authorize(ENTER_OT), StaffPayrollController.cancelOvertime);
 
 router.get('/bonuses', authorize(READ), StaffPayrollController.listBonuses);
-router.post('/bonuses', authorize(RATES), StaffPayrollController.saveBonus);
-router.post('/bonuses/:id/cancel', authorize(RATES), StaffPayrollController.cancelBonus);
+router.post('/bonuses', authorize(PERMISSIONS.OFFICE_PAYROLL_BONUS), StaffPayrollController.saveBonus);
+router.post('/bonuses/:id/cancel', authorize(PERMISSIONS.OFFICE_PAYROLL_BONUS), StaffPayrollController.cancelBonus);
 
 export default router;

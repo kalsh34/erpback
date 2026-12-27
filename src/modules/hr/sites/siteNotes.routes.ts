@@ -7,7 +7,7 @@ import { SiteNote } from '../../../models/SiteNote';
 const router = Router();
 router.use(authenticate);
 
-router.post('/', authorize(PERMISSIONS.SITE_UPDATE), async (req: Request, res: Response, next: NextFunction) => {
+router.post('/', authorize(PERMISSIONS.SITE_NOTE), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { siteId, date, noteText } = req.body;
     if (!siteId || !date || !noteText?.trim()) {

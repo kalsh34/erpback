@@ -51,7 +51,7 @@ export class NotificationService {
     cap = 50
   ): Promise<number> {
     const users = await User.find({ isActive: true })
-      .select('role moduleGrants moduleDenies')
+      .select('role moduleGrants moduleDenies accessSet accessModules accessActions')
       .lean();
     const recipients = users
       .filter((u) => {

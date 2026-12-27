@@ -12,6 +12,8 @@ export interface AuthUser {
   role: UserRole;
   /** Effective per-user permissions (role defaults + module grants − denies). */
   permissions?: Permission[];
+  /** When the token was issued (seconds), added by jsonwebtoken. */
+  iat?: number;
 }
 
 declare global {
@@ -35,10 +37,14 @@ export const authenticate = async (req: Request, _res: Response, next: NextFunct
     // Resolve the CURRENT user on every request: deactivated accounts are cut
     // off immediately and permission checks see fresh module grants/denies.
     const user = await User.findById(decoded.userId)
-      .select('role isActive moduleGrants moduleDenies')
+      .select('role isActive moduleGrants moduleDenies accessSet accessModules accessActions sessionsValidFrom')
       .lean();
     if (!user) throw ApiError.unauthorized('User no longer exists');
     if (user.isActive === false) throw ApiError.forbidden('Account is deactivated');
+    // After an administrator resets a password, older sign-ins stop working.
+    if (user.sessionsValidFrom && (decoded.iat ?? 0) * 1000 < Math.floor(user.sessionsValidFrom.getTime() / 1000) * 1000) {
+      throw ApiError.unauthorized('Please sign in again');
+    }
 
     req.user = {
       userId: decoded.userId,

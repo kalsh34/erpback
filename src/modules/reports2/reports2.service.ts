@@ -14,7 +14,7 @@ import { StaffPayrollRun } from '../../models/StaffPayrollRun';
 import { AuditLog } from '../../models/AuditLog';
 import { User } from '../../models/User';
 import { EmployeeCategory, EmployeeStatus, UserRole } from '../../types';
-import { assertReportScope, ReportKey } from './reportScopes';
+import { assertReportScope, ReportKey, ReportReader } from './reportScopes';
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -50,7 +50,7 @@ export class ModuleReportsService {
   static async hrReport(q: {
     category?: string; status?: string; department?: string; search?: string;
     joinedFrom?: string; joinedTo?: string;
-  }, requestedBy?: UserRole): Promise<ReportResult> {
+  }, requestedBy?: ReportReader): Promise<ReportResult> {
     assertReportScope(requestedBy, 'hr' as ReportKey);
     const match: Record<string, unknown> = {};
     if (q.category) match.category = q.category;
@@ -113,7 +113,7 @@ export class ModuleReportsService {
   }
 
   // ── Sites ──────────────────────────────────────────────────────────
-  static async sitesReport(q: { status?: string; siteType?: string; search?: string }, requestedBy?: UserRole): Promise<ReportResult> {
+  static async sitesReport(q: { status?: string; siteType?: string; search?: string }, requestedBy?: ReportReader): Promise<ReportResult> {
     assertReportScope(requestedBy, 'sites' as ReportKey);
     const match: Record<string, unknown> = {};
     if (q.status) match.status = q.status;
@@ -163,7 +163,7 @@ export class ModuleReportsService {
   }
 
   // ── Guards ─────────────────────────────────────────────────────────
-  static async guardsReport(q: { status?: string; siteId?: string; month?: string }, requestedBy?: UserRole): Promise<ReportResult> {
+  static async guardsReport(q: { status?: string; siteId?: string; month?: string }, requestedBy?: ReportReader): Promise<ReportResult> {
     assertReportScope(requestedBy, 'guards' as ReportKey);
     const match: Record<string, unknown> = { category: EmployeeCategory.GUARD };
     if (q.status) match.status = q.status;
@@ -261,7 +261,7 @@ export class ModuleReportsService {
   // ── Guard attendance ───────────────────────────────────────────────
   static async guardAttendanceReport(q: {
     month?: string; guardId?: string; siteId?: string; status?: string; limit?: number;
-  }, requestedBy?: UserRole): Promise<ReportResult> {
+  }, requestedBy?: ReportReader): Promise<ReportResult> {
     assertReportScope(requestedBy, 'guard-attendance' as ReportKey);
     const match: Record<string, unknown> = {};
     if (q.month) match.periodKey = q.month;
@@ -315,7 +315,7 @@ export class ModuleReportsService {
   // ── Staff attendance ───────────────────────────────────────────────
   static async staffAttendanceReport(q: {
     month?: string; employeeId?: string; status?: string; department?: string; limit?: number;
-  }, requestedBy?: UserRole): Promise<ReportResult> {
+  }, requestedBy?: ReportReader): Promise<ReportResult> {
     assertReportScope(requestedBy, 'staff-attendance' as ReportKey);
     const match: Record<string, unknown> = {};
     if (q.month) match.periodKey = q.month;
@@ -367,7 +367,7 @@ export class ModuleReportsService {
   // ── Payroll (guard or staff) ───────────────────────────────────────
   static async payrollReport(q: {
     module?: 'GUARD' | 'STAFF'; periodKey?: string; runStatus?: string; search?: string;
-  }, requestedBy?: UserRole): Promise<ReportResult> {
+  }, requestedBy?: ReportReader): Promise<ReportResult> {
     assertReportScope(requestedBy, 'payroll' as ReportKey);
     const isGuard = (q.module || 'GUARD') !== 'STAFF';
     const match: Record<string, unknown> = {};
@@ -479,7 +479,7 @@ export class ModuleReportsService {
   // ── Audit trail ────────────────────────────────────────────────────
   static async auditReport(q: {
     action?: string; entity?: string; userId?: string; from?: string; to?: string; limit?: number;
-  }, requestedBy?: UserRole): Promise<ReportResult> {
+  }, requestedBy?: ReportReader): Promise<ReportResult> {
     assertReportScope(requestedBy, 'audit' as ReportKey);
     const match: Record<string, unknown> = {};
     if (q.action) match.action = { $regex: escapeRegex(q.action), $options: 'i' };
@@ -538,7 +538,7 @@ export class ModuleReportsService {
   }
 
   // ── Users (administration) ─────────────────────────────────────────
-  static async usersReport(q: { role?: string; isActive?: string; search?: string }, requestedBy?: UserRole): Promise<ReportResult> {
+  static async usersReport(q: { role?: string; isActive?: string; search?: string }, requestedBy?: ReportReader): Promise<ReportResult> {
     assertReportScope(requestedBy, 'users' as ReportKey);
     const match: Record<string, unknown> = {};
     if (q.role) match.role = q.role;

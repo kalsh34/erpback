@@ -7,7 +7,7 @@ import { Position } from '../../../models/Position';
 const router = Router();
 router.use(authenticate);
 
-router.get('/', authorize(PERMISSIONS.ORGANIZATION_READ, PERMISSIONS.SETTINGS_READ), async (req, res, next) => {
+router.get('/', authorize(PERMISSIONS.ORGANIZATION_READ, PERMISSIONS.SETTINGS_READ, PERMISSIONS.LOOKUP_ORGANIZATION), async (req, res, next) => {
   try {
     const filter: any = {};
     if (req.query.departmentId) filter.departmentId = req.query.departmentId;
@@ -37,7 +37,7 @@ router.put('/:id', authorize(PERMISSIONS.ORGANIZATION_MANAGE), async (req, res, 
   } catch (err) { next(err); }
 });
 
-router.delete('/:id', authorize(PERMISSIONS.ORGANIZATION_MANAGE), async (req, res, next) => {
+router.delete('/:id', authorize(PERMISSIONS.ORGANIZATION_DELETE), async (req, res, next) => {
   try {
     await Position.findByIdAndDelete(req.params.id);
     res.json({ success: true, message: 'Position deleted' });

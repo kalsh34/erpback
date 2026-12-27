@@ -9,7 +9,7 @@ import { Position } from '../../../models/Position';
 const router = Router();
 router.use(authenticate);
 
-router.get('/', authorize(PERMISSIONS.ORGANIZATION_READ, PERMISSIONS.SETTINGS_READ), async (req, res, next) => {
+router.get('/', authorize(PERMISSIONS.ORGANIZATION_READ, PERMISSIONS.SETTINGS_READ, PERMISSIONS.LOOKUP_ORGANIZATION), async (req, res, next) => {
   try {
     const departments = await Department.find().sort({ name: 1 });
     res.json({ success: true, data: departments });
@@ -37,7 +37,7 @@ router.put('/:id', authorize(PERMISSIONS.ORGANIZATION_MANAGE), async (req, res, 
   } catch (err) { next(err); }
 });
 
-router.delete('/:id', authorize(PERMISSIONS.ORGANIZATION_MANAGE), async (req, res, next) => {
+router.delete('/:id', authorize(PERMISSIONS.ORGANIZATION_DELETE), async (req, res, next) => {
   try {
     await Department.findByIdAndDelete(req.params.id);
     // Positions are the children of a department - detach them so the removal

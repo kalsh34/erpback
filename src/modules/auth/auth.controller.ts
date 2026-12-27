@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { AuthService } from './auth.service';
 import { ApiError } from '../../common/ApiError';
 import { AuthUser } from '../../middleware/auth';
+import { assertMayGiveRole } from '../../core/access/accounts';
 
 interface AuthenticatedRequest extends Request {
   user?: AuthUser;
@@ -10,6 +11,7 @@ interface AuthenticatedRequest extends Request {
 export class AuthController {
   static async register(req: Request, res: Response, next: NextFunction) {
     try {
+      await assertMayGiveRole(req.user, req.body.role);
       const user = await AuthService.register(req.body);
       const userObj = user.toObject();
       const { password: _, ...userWithoutPassword } = userObj as any;
