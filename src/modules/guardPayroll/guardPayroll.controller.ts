@@ -276,9 +276,9 @@ export class GuardPayrollController {
   // ── Attendance lock (consumed by the attendance pages) ─────────────
   static async attendanceLock(req: Request, res: Response, next: NextFunction) {
     try {
-      const { periodKey } = req.query;
+      const { periodKey, siteId } = req.query;
       if (!periodKey) throw ApiError.badRequest('periodKey (YYYY-MM) is required');
-      res.json({ success: true, data: await GuardPayrollRunService.getAttendanceLock(periodKey as string) });
+      res.json({ success: true, data: await GuardPayrollRunService.getAttendanceLock(periodKey as string, siteId ? String(siteId) : undefined) });
     } catch (error) { next(error); }
   }
 

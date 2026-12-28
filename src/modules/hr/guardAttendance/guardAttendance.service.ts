@@ -149,8 +149,8 @@ export class GuardAttendanceService {
     await this.assertGuardAndAssignment(entry.guardId, siteId, date);
     const periodKey = periodKeyOfDate(date);
 
-    // Payroll lock: a submitted/approved guard payroll run freezes the month.
-    await GuardPayrollLockService.assertGuardAttendanceEditable(periodKey, 'save guard attendance');
+    // Payroll lock: the submitted payroll of the site that pays this guard freezes the month.
+    await GuardPayrollLockService.assertGuardAttendanceEditable(periodKey, { guardId: entry.guardId, siteId }, 'save guard attendance');
 
     const existing = await GuardAttendanceRecord.findOne({
       guardId: entry.guardId,
@@ -276,8 +276,10 @@ export class GuardAttendanceService {
     if (record.status === GuardAttendanceStatus.VOID) throw ApiError.badRequest('Record is already voided');
     if (!reason || !reason.trim()) throw ApiError.badRequest('A reason is required to void an attendance record');
 
-    // Payroll lock: corrections to a locked month need a RETURN of the payroll first.
-    await GuardPayrollLockService.assertGuardAttendanceEditable(record.periodKey, 'void this attendance record');
+    // Payroll lock: corrections to submitted pay need a RETURN of that site's payroll first.
+    await GuardPayrollLockService.assertGuardAttendanceEditable(
+      record.periodKey, { guardId: record.guardId, siteId: record.siteId }, 'void this attendance record'
+    );
 
     const dateStr = record.date;
     const previousHours = record.hoursWorked;
@@ -320,6 +322,7 @@ export class GuardAttendanceService {
       $or: [{ effectiveTo: null }, { effectiveTo: { $gte: new Date(`${date}T00:00:00.000Z`) } }],
     }).sort({ isPrimary: -1, effectiveFrom: -1 });
     const guardIds = assignments.map((a) => a.guardId);
+    const locks = await GuardPayrollLockService.forGuards(await GuardPayrollLockService.forPeriod(periodKey), guardIds);
     const [guards, dayRecords] = await Promise.all([
       guardIds.length
         ? Employee.find({ _id: { $in: guardIds } }).sort({ employeeCode: 1 })
@@ -370,6 +373,7 @@ export class GuardAttendanceService {
           rate: assignment.hourlyRate,
         },
         attendable: ATTENDABLE_STATUSES.includes(guard.status) && assignmentOk,
+        payrollLock: locks.guard(guard._id, siteId),
         record,
         otherSiteHours: others.total,
         otherSiteDetail: others.detail,
@@ -382,7 +386,7 @@ export class GuardAttendanceService {
       periodKey,
       config: this.getConfig(),
       futureDate: this.parseDate(date).getTime() > today.getTime(),
-      editable: true,
+      editable: !rows.length || rows.some((row) => !row!.payrollLock),
       rows,
     };
   }

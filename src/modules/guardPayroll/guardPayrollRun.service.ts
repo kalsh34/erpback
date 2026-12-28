@@ -774,15 +774,24 @@ export class GuardPayrollRunService {
   /** Read-only period preflight, using the same canonical site-hours and effective rates as calculation. */
   static async readiness(periodKey: string, options: { siteIds?: string[] } = {}) {
     const { year, month, start, end } = monthWindow(periodKey);
-    const scopeIds = (options.siteIds || []).map((id) => String(id)).filter((id) => mongoose.Types.ObjectId.isValid(id));
+    let scopeIds = (options.siteIds || []).map((id) => String(id)).filter((id) => mongoose.Types.ObjectId.isValid(id));
     const scoped = scopeIds.length > 0;
+    const lock = await GuardPayrollLockService.getLockInfo(periodKey, scopeIds.length === 1 ? scopeIds[0] : undefined);
+    // Several sites selected: the submitted ones are left out, the rest can still
+    // be calculated. The selection is locked only when every site in it is.
+    if (scopeIds.length > 1) {
+      const submitted = new Map(lock.lockedSites.map((s) => [s.siteId, s]));
+      const open = scopeIds.filter((id) => !submitted.has(id));
+      if (open.length) scopeIds = open;
+      else Object.assign(lock, { locked: true, runStatus: submitted.get(scopeIds[0])!.status });
+    }
     const scopeSet = new Set(scopeIds);
     const allGuards = await Employee.find({ category: EmployeeCategory.GUARD, status: { $in: [EmployeeStatus.ACTIVE, EmployeeStatus.CONTRACTED] } }).sort({ employeeCode: 1 });
     const ids = allGuards.map(g => g._id);
-    const [assignments, contracts, feed, tax, pension, lock] = await Promise.all([
+    const [assignments, contracts, feed, tax, pension] = await Promise.all([
       PrimarySiteAssignment.find({ guardId: { $in: ids }, effectiveFrom: { $lte: end }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: start } }] }).populate('siteId', 'siteName siteCode'),
       Contract.find({ employeeId: { $in: ids }, status: 'ACTIVE', contractStartDate: { $lte: end }, $or: [{ contractEndDate: null }, { contractEndDate: { $gte: start } }] }).sort({ contractStartDate: -1 }),
-      GuardMonthlyHoursService.getPayrollHours(year, month), StatutoryService.getTaxTableForPeriod(start), StatutoryService.getPensionRuleForPeriod(start), GuardPayrollLockService.getLockInfo(periodKey, scopeIds.length === 1 ? scopeIds[0] : undefined),
+      GuardMonthlyHoursService.getPayrollHours(year, month), StatutoryService.getTaxTableForPeriod(start), StatutoryService.getPensionRuleForPeriod(start),
     ]);
     // Scope matches calculation: only guards whose effective PRIMARY site is
     // selected belong to this site's payroll. Additional-site work stays in the
@@ -1120,9 +1129,10 @@ export class GuardPayrollRunService {
   }
 
   /** Attendance lock state for the UI (Operations/HR attendance pages). */
-  static async getAttendanceLock(periodKey: string) {
+  static async getAttendanceLock(periodKey: string, siteId?: string) {
     monthWindow(periodKey);
-    return GuardPayrollLockService.getLockInfo(periodKey);
+    if (siteId && !mongoose.Types.ObjectId.isValid(siteId)) throw ApiError.badRequest(`Invalid siteId: "${siteId}"`);
+    return GuardPayrollLockService.getLockInfo(periodKey, siteId);
   }
 
   // ───────────────────────────────────────────────────────────────────
@@ -1180,7 +1190,7 @@ export class GuardPayrollRunService {
     }
   }
 
-  /** CALCULATED → SUBMITTED. Locks attendance for the month. */
+  /** CALCULATED → SUBMITTED. Locks the month's attendance of the guards this site pays; other sites stay open. */
   static async submit(runId: string, userId: string, auditCtx?: AuditCtx, siteId?: string | null) {
     return payrollTransaction(() => this.submitTransactional(runId, userId, auditCtx, siteId));
   }

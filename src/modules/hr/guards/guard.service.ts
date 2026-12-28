@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { payrollTransaction } from '../../guardPayroll/payrollTransaction';
 import { assignmentDay, primaryOverlaps } from '../../guardPayroll/assignmentTimeline';
+import { GuardPayrollLockService } from '../../guardPayroll/guardPayrollLock.service';
 import { GuardPayrollRun } from '../../../models/GuardPayrollRun';
 import { Employee } from '../../../models/Employee';
 import { GuardProfile } from '../../../models/GuardProfile';
@@ -111,7 +112,7 @@ export class GuardService {
     const from = data.effectiveFrom || assignmentDay(new Date());
     const effectiveFrom = new Date(`${from}T00:00:00.000Z`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !Number.isFinite(effectiveFrom.getTime()) || assignmentDay(effectiveFrom) !== from) throw ApiError.badRequest('Assignment start date must be a valid YYYY-MM-DD date.');
-    await this.assertAssignmentPeriodUnlocked(effectiveFrom);
+    await this.assertAssignmentPeriodUnlocked(effectiveFrom, data.guardId, isPrimary ? [data.siteId] : []);
     if (isPrimary && primaryRows.some((r) => !r.effectiveTo || assignmentDay(r.effectiveTo) >= assignmentDay(effectiveFrom))) {
       throw ApiError.conflict('A primary assignment already covers today. Correct its effective dates before adding another primary.');
     }
@@ -163,7 +164,7 @@ export class GuardService {
     const changeDate = new Date(`${assignmentDay(new Date())}T00:00:00.000Z`);
     // Preserve prior primary roles. New role starts tomorrow; old role ends today.
     changeDate.setUTCDate(changeDate.getUTCDate() + 1);
-    await this.assertAssignmentPeriodUnlocked(changeDate);
+    await this.assertAssignmentPeriodUnlocked(changeDate, guardId, [siteId]);
     const endDate = new Date(changeDate.getTime() - 86400000);
     let replacement = target;
     for (const row of current.filter((a) => a.isPrimary || a._id.toString() === target._id.toString())) {
@@ -195,10 +196,11 @@ export class GuardService {
     return replacement;
   }
 
-  private static async assertAssignmentPeriodUnlocked(date: Date) {
-    const locked = await GuardPayrollRun.exists({ periodKey: assignmentDay(date).slice(0, 7),
-      status: { $nin: ['DRAFT', 'CALCULATED', 'RETURNED'] } });
-    if (locked) throw ApiError.conflict('Assignment changes affect locked payroll. Return that payroll for correction first.');
+  /** primaryAt: sites this change makes the guard primary at, so their payroll would have to pay them. */
+  private static async assertAssignmentPeriodUnlocked(date: Date, guardId: unknown, primaryAt: unknown[] = []) {
+    const periodKey = assignmentDay(date).slice(0, 7);
+    await GuardPayrollLockService.assertAssignmentEditable({ from: periodKey, to: periodKey }, guardId, primaryAt,
+      'Assignment changes affect locked payroll. Return that payroll for correction first.');
   }
 
   /** Explicit correction preserves IDs and requires a reason; never deletes history. */
@@ -224,9 +226,9 @@ export class GuardService {
       const oldValues = row.toObject();
       const first = assignmentDay(from < row.effectiveFrom ? from : row.effectiveFrom).slice(0, 7);
       const last = assignmentDay(!to || !row.effectiveTo ? new Date('2100-12-31') : to > row.effectiveTo ? to : row.effectiveTo).slice(0, 7);
-      if (await GuardPayrollRun.exists({ periodKey: { $gte: first, $lte: last }, status: { $nin: ['DRAFT', 'CALCULATED', 'RETURNED'] } })) {
-        throw ApiError.conflict('This correction intersects finalized payroll. Return affected runs before correcting; paid snapshots cannot be reopened.');
-      }
+      await GuardPayrollLockService.assertAssignmentEditable({ from: first, to: last }, row.guardId,
+        row.isPrimary || input.isPrimary ? [row.siteId] : [],
+        'This correction intersects finalized payroll. Return affected runs before correcting; paid snapshots cannot be reopened.');
       const others = await PrimarySiteAssignment.find({ guardId: row.guardId, _id: { $ne: row._id }, isPrimary: true });
       if (primaryOverlaps([...others, { _id: row._id, isPrimary: input.isPrimary, effectiveFrom: from, effectiveTo: to }]).length) {
         throw ApiError.conflict('The correction still overlaps another primary assignment. End the older interval before the next start date.');
@@ -283,13 +285,11 @@ export class GuardService {
         throw ApiError.badRequest('The role change cannot start before the assignment itself. Use the audited history correction for a backdated fix.');
       }
       await Employee.updateOne({ _id: row.guardId }, { $inc: { __v: 1 } });
-      await this.assertAssignmentPeriodUnlocked(effectiveFrom);
+      await this.assertAssignmentPeriodUnlocked(effectiveFrom, row.guardId, row.isPrimary ? [row.siteId] : []);
 
       const periodKey = assignmentDay(effectiveFrom).slice(0, 7);
-      const editableRun = await GuardPayrollRun.exists({
-        periodKey,
-        status: { $in: ['DRAFT', 'CALCULATED', 'RETURNED'] },
-      });
+      // Not locked for this guard (checked above), so any payroll of the month can still be recalculated.
+      const editableRun = await GuardPayrollRun.exists({ periodKey });
 
       const oldValues = {
         role: oldRole,
@@ -377,7 +377,7 @@ export class GuardService {
     if (!assignment) throw ApiError.notFound('Assignment not found');
     if (!assignment.isCurrent) throw ApiError.conflict('This assignment is already closed. Use audited history correction to change its dates.');
     const today = new Date(`${assignmentDay(new Date())}T00:00:00.000Z`);
-    await this.assertAssignmentPeriodUnlocked(today);
+    await this.assertAssignmentPeriodUnlocked(today, assignment.guardId);
     if (assignmentDay(assignment.effectiveFrom) > assignmentDay(today)) throw ApiError.conflict('This assignment starts in the future. Use audited history correction.');
     assignment.isCurrent = false;
     // Keep isPrimary as historical evidence; do not silently promote another site.

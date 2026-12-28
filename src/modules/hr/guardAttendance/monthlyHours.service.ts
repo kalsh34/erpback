@@ -99,8 +99,18 @@ export class GuardMonthlyHoursService {
     }
     const periodKey = ymKey(params.year, params.month);
 
-    // Payroll lock: a submitted/approved run freezes the month's attendance.
-    await GuardPayrollLockService.assertGuardAttendanceEditable(periodKey, 'save the monthly hours sheet');
+    // Payroll lock: a submitted site's payroll freezes the hours of the guards it
+    // pays. Rows of other sites in the same sheet are still saved.
+    const locks = await GuardPayrollLockService.forGuards(
+      await GuardPayrollLockService.forPeriod(periodKey),
+      params.entries.map((e) => e?.guardId).filter((id) => mongoose.isValidObjectId(id))
+    );
+    const lockOf = (entry?: { guardId: string; siteId: string }) => locks.guard(entry?.guardId, entry?.siteId);
+    const lockAction = 'save the monthly hours sheet';
+    const firstLock = lockOf(params.entries[0]);
+    if (firstLock && params.entries.every((entry) => lockOf(entry))) {
+      throw ApiError.conflict(GuardPayrollLockService.message(firstLock, periodKey, lockAction));
+    }
 
     const saved: { guardId: string; siteId: string; doc: IGuardMonthlyHours; created: boolean }[] = [];
     const failed: { guardId: string; siteId?: string; message: string }[] = [];
@@ -109,6 +119,8 @@ export class GuardMonthlyHoursService {
       try {
         if (!entry.guardId || !entry.siteId) throw ApiError.badRequest('guardId and siteId are required');
         this.assertBucket(entry);
+        const lock = lockOf(entry);
+        if (lock) throw ApiError.conflict(GuardPayrollLockService.message(lock, periodKey, lockAction));
         const { assignment } = await this.assertGuardSite(entry.guardId, entry.siteId, params.year, params.month);
 
         const next: MonthlyHoursBucket = {
@@ -246,6 +258,7 @@ export class GuardMonthlyHoursService {
       .sort({ isPrimary: -1, effectiveFrom: -1 });
 
     const guardIds = Array.from(new Set(assignments.map((a) => a.guardId.toString())));
+    const locks = await GuardPayrollLockService.forGuards(await GuardPayrollLockService.forPeriod(periodKey), guardIds);
     const [guards, sheets, dailyByGuard] = await Promise.all([
       guardIds.length
         ? Employee.find({ _id: { $in: guardIds } }).sort({ employeeCode: 1 })
@@ -321,6 +334,7 @@ export class GuardMonthlyHoursService {
           daily: daily
             ? { totalHours: daily.totalHours, normalHours: daily.normalHours, sundayHours: daily.sundayHours }
             : null,
+          payrollLock: locks.guard(gId, sId),
           warnings,
         };
       })

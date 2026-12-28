@@ -17,22 +17,14 @@ import {
 } from '../../models/GuardSiteCompensation';
 import { GuardPayrollConfigService } from './guardPayrollConfig.service';
 import { GuardPayrollRecord } from '../../models/GuardPayrollRecord';
-import { GuardPayrollRun } from '../../models/GuardPayrollRun';
+import { GuardPayrollLockService, RunLocks } from './guardPayrollLock.service';
 import { Site } from '../../models/Site';
 import { ApiError } from '../../common/ApiError';
-import { PayrollRecordStatus } from '../../types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
-
-/**
- * Runs still in these states can be recalculated, so a rate correction is still
- * allowed for them. Mirrors EDITABLE_STATUSES in guardPayrollRun.service — kept
- * local because that module imports this service.
- */
-const EDITABLE_RUN_STATUSES = [PayrollRecordStatus.DRAFT, PayrollRecordStatus.CALCULATED, PayrollRecordStatus.RETURNED];
 
 /** Map key for one rate tier: "siteId:GUARD_MALE" / "siteId:SITE_LEADER". */
 export const compensationKey = (siteId: string, role: CompensationRole) => `${siteId}:${role}`;
@@ -658,10 +650,10 @@ export class SiteCompensationService {
   static async lockedPeriodsFor(rows: IGuardSiteCompensation[]): Promise<Map<string, string[]>> {
     const out = new Map<string, string[]>();
     if (!rows.length) return out;
-    const lockedRunKeys = await this.lockedRunPeriodKeys();
-    if (!lockedRunKeys.size) return out;
+    const locks = await GuardPayrollLockService.lockedPeriods();
+    if (!locks.length) return out;
     const siteIds = [...new Set(rows.map((r) => siteIdString(r.siteId)))];
-    const used = await this.periodsUsedByPayroll(siteIds, [...lockedRunKeys]);
+    const used = await this.periodsUsedByPayroll(siteIds, locks);
     if (!used.size) return out;
     for (const row of rows) {
       const role = normalizeCompensationRole(row.role);
@@ -673,27 +665,28 @@ export class SiteCompensationService {
     return out;
   }
 
-  /** Months in `months` where a payroll record for this site + tier sits in a non-editable run. */
+  /** Months in `months` where submitted pay was priced with this site + tier. */
   private static async lockedMonths(siteId: string, role: CompensationRole, months: Set<string>): Promise<string[]> {
     if (!months.size) return [];
-    const lockedRunKeys = await this.lockedRunPeriodKeys();
-    const keys = [...months].filter((k) => lockedRunKeys.has(k));
-    if (!keys.length) return [];
-    const used = await this.periodsUsedByPayroll([siteId], keys);
-    return keys.filter((k) => used.has(`${siteId}:${role}:${k}`)).sort();
+    const locks = (await GuardPayrollLockService.lockedPeriods()).filter((l) => months.has(l.periodKey));
+    if (!locks.length) return [];
+    const used = await this.periodsUsedByPayroll([siteId], locks);
+    return locks.map((l) => l.periodKey).filter((k) => used.has(`${siteId}:${role}:${k}`)).sort();
   }
 
-  /** `siteId:role:periodKey` pairs proven by a payroll record inside the given payroll months. */
-  private static async periodsUsedByPayroll(siteIds: string[], periodKeys: string[]): Promise<Set<string>> {
+  /** `siteId:role:periodKey` pairs proven by a LOCKED payroll record: one its own site's payroll has submitted. */
+  private static async periodsUsedByPayroll(siteIds: string[], locks: RunLocks[]): Promise<Set<string>> {
     const used = new Set<string>();
-    if (!siteIds.length || !periodKeys.length) return used;
+    if (!siteIds.length || !locks.length) return used;
+    const locksByPeriod = new Map(locks.map((l) => [l.periodKey, l]));
     const records = await GuardPayrollRecord.find({
-      periodKey: { $in: periodKeys },
+      periodKey: { $in: [...locksByPeriod.keys()] },
       $or: [{ 'primarySite.siteId': { $in: siteIds } }, { 'additionalSites.siteId': { $in: siteIds } }],
     })
       .select('periodKey primarySite.siteId primarySite.role additionalSites.siteId additionalSites.role')
       .lean();
     for (const rec of records as any[]) {
+      if (!locksByPeriod.get(rec.periodKey)?.site(rec.primarySite?.siteId)) continue;
       const pairs = [
         { siteId: rec.primarySite?.siteId, role: rec.primarySite?.role },
         ...(rec.additionalSites || []).map((s: any) => ({ siteId: s.siteId, role: s.role })),
@@ -705,14 +698,6 @@ export class SiteCompensationService {
       }
     }
     return used;
-  }
-
-  /** Period keys of payroll runs that can no longer be recalculated. */
-  private static async lockedRunPeriodKeys(): Promise<Set<string>> {
-    const runs = await GuardPayrollRun.find({ status: { $nin: EDITABLE_RUN_STATUSES } })
-      .select('periodKey')
-      .lean();
-    return new Set((runs as any[]).map((r) => r.periodKey));
   }
 
   /**

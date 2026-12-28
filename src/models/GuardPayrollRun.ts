@@ -9,8 +9,9 @@ import { PayrollRecordStatus } from '../types';
  * Lifecycle: DRAFT → CALCULATED → SUBMITTED → CHECKED → APPROVED → PAID
  * (RETURNED re-opens a submitted run for correction and unlocks attendance).
  *
- * Locking rule: while the run is SUBMITTED or beyond, guard attendance for
- * that periodKey is locked — see GuardPayrollLockService.
+ * Locking rule: while a site's payroll is SUBMITTED or beyond, that month's
+ * attendance of the guards it pays is locked; other sites stay open. A run
+ * without site workflows locks its whole month — see GuardPayrollLockService.
  */
 export interface IGuardPayrollProblem {
   employeeId: mongoose.Types.ObjectId;
