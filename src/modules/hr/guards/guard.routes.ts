@@ -18,6 +18,14 @@ const memoryUpload = multer({
   limits: { fileSize: 15 * 1024 * 1024 },
 });
 
+// Changing a bank account needs the same two rights as on the guard's own form:
+// editing the person and seeing their pay details.
+const mayChangeAccounts = [authorize(PERMISSIONS.EMPLOYEE_UPDATE), authorize(PERMISSIONS.CONTRACT_READ)];
+router.get('/bank-accounts', ...mayChangeAccounts, GuardController.bankAccountOverview);
+router.get('/bank-accounts/empty-list', ...mayChangeAccounts, GuardController.bankAccountEmptyList);
+router.post('/bank-accounts/preview', ...mayChangeAccounts, memoryUpload.single('file'), GuardController.previewBankAccounts);
+router.post('/bank-accounts/save', ...mayChangeAccounts, memoryUpload.single('file'), GuardController.saveBankAccounts);
+
 router.post('/import/preview', authorize(PERMISSIONS.GUARD_REGISTER, PERMISSIONS.EMPLOYEE_IMPORT), memoryUpload.single('file'), GuardController.previewImport);
 router.post('/import/execute', authorize(PERMISSIONS.GUARD_REGISTER, PERMISSIONS.EMPLOYEE_IMPORT), memoryUpload.single('file'), GuardController.executeImport);
 router.get('/:employeeId', authorize(PERMISSIONS.EMPLOYEE_READ, PERMISSIONS.GUARD_READ, PERMISSIONS.PORTAL_VIEW), ownRecord('employeeId'), hideEmployeePay, GuardController.getGuardDetail);

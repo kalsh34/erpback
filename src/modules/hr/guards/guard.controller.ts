@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { GuardService } from './guard.service';
 import { GuardImportService } from './guardImport.service';
+import { GuardBankAccountService } from './guardBankAccounts.service';
+import { ApiError } from '../../../common/ApiError';
 import { AuthUser } from '../../../middleware/auth';
 import { can } from '../../../middleware/rbac';
 import { PERMISSIONS } from '../../../types';
@@ -145,6 +147,42 @@ export class GuardController {
         ua: req.get('user-agent'),
       });
       res.json({ success: true, data: assignment });
+    } catch (error) { next(error); }
+  }
+
+  static async bankAccountOverview(_req: Request, res: Response, next: NextFunction) {
+    try {
+      res.json({ success: true, data: await GuardBankAccountService.overview() });
+    } catch (error) { next(error); }
+  }
+
+  static async bankAccountEmptyList(_req: Request, res: Response, next: NextFunction) {
+    try {
+      const file = await GuardBankAccountService.emptyList();
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="guards-without-bank-account.xlsx"');
+      res.send(file);
+    } catch (error) { next(error); }
+  }
+
+  static async previewBankAccounts(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      if (!req.file?.buffer?.length) throw ApiError.badRequest('Choose the file with the bank accounts first.');
+      res.json({ success: true, data: await GuardBankAccountService.preview(req.file.buffer, req.body.bankForEmpty) });
+    } catch (error) { next(error); }
+  }
+
+  static async saveBankAccounts(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      if (!req.file?.buffer?.length) throw ApiError.badRequest('Choose the file with the bank accounts first.');
+      let codes: unknown;
+      try { codes = JSON.parse(String(req.body.codes ?? '[]')); } catch { throw ApiError.badRequest('Tick at least one guard to save.'); }
+      const result = await GuardBankAccountService.save(
+        req.file.buffer,
+        { bankForEmpty: req.body.bankForEmpty, digest: String(req.body.digest ?? ''), codes: codes as string[], fileName: String(req.body.fileName ?? '') },
+        { userId: req.user?.userId || '', ip: req.ip, ua: req.get('user-agent') }
+      );
+      res.json({ success: true, data: result });
     } catch (error) { next(error); }
   }
 

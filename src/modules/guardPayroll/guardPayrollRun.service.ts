@@ -1435,6 +1435,7 @@ export class GuardPayrollRunService {
     if (!paid) {
       throw ApiError.conflict(`Cannot mark paid: payroll is no longer APPROVED (concurrent change detected).`);
     }
+    await this.keepPaidAccounts({ runId: paid._id });
     await this.log(userId, 'GUARD_PAYROLL_PAY', paid, auditCtx);
     return this.getRun(runId);
   }
@@ -1452,6 +1453,7 @@ export class GuardPayrollRunService {
     run.status = this.summarizeSiteStatus(run.siteWorkflows);
     run.markModified('siteWorkflows');
     await run.save();
+    await this.keepPaidAccounts({ runId: run._id, 'primarySite.siteId': workflow.siteId });
     await this.log(userId, 'GUARD_PAYROLL_PAY', run, auditCtx, undefined, { siteId, siteName: workflow.siteName, siteNetPay: workflow.totals.netPay });
     return this.getRun(runId, siteId);
   }
@@ -1460,17 +1462,54 @@ export class GuardPayrollRunService {
   // Exports & Payslips
   // ───────────────────────────────────────────────────────────────────
 
-  /** Banks actually used by this month's guard snapshots (optionally one primary site). */
+  /**
+   * The bank account each record is paid to, by record id.
+   *
+   * It is the one copied into the record when payroll was calculated. When the
+   * guard had none at that time, the account saved on the guard since then is
+   * used, so a missing account can be added without calculating the month again.
+   */
+  private static async bankDetails(records: { _id: unknown; employeeId: unknown; snapshot?: { bankName?: string; accountNumber?: string } }[]) {
+    const without = records.filter((r) => !r.snapshot?.accountNumber?.trim());
+    const live = without.length
+      ? await Employee.find({ _id: { $in: without.map((r) => r.employeeId as any) } }).select('bankName accountNumber').lean()
+      : [];
+    const liveById = new Map(live.map((e) => [String(e._id), e]));
+    return new Map(records.map((r) => {
+      const source = r.snapshot?.accountNumber?.trim() ? r.snapshot : liveById.get(String(r.employeeId));
+      return [String(r._id), {
+        bankName: source?.bankName?.trim() || r.snapshot?.bankName?.trim() || '',
+        accountNumber: source?.accountNumber?.trim() || '',
+      }];
+    }));
+  }
+
+  /** Payment is final: a paid record keeps the account it was paid to. */
+  private static async keepPaidAccounts(filter: Record<string, unknown>) {
+    const records = await GuardPayrollRecord.find({ ...filter, 'snapshot.accountNumber': { $in: [null, ''] } }).select('employeeId snapshot').lean();
+    const banks = await this.bankDetails(records as any);
+    const writes = records.flatMap((r) => {
+      const bank = banks.get(String(r._id))!;
+      return bank.accountNumber
+        ? [{ updateOne: { filter: { _id: r._id }, update: { $set: { 'snapshot.bankName': bank.bankName, 'snapshot.accountNumber': bank.accountNumber } } } }]
+        : [];
+    });
+    if (writes.length) await GuardPayrollRecord.bulkWrite(writes as any);
+  }
+
+  /** Banks this month's guards are paid through (optionally one primary site). */
   static async listBanksInUse(periodKey?: string, siteId?: string) {
     const q: Record<string, unknown> = periodKey ? { periodKey } : {};
     if (siteId && siteId !== 'ALL') {
       if (!mongoose.Types.ObjectId.isValid(siteId)) throw ApiError.badRequest(`Invalid siteId: "${siteId}"`);
       q['primarySite.siteId'] = new mongoose.Types.ObjectId(siteId);
     }
-    const guards = await GuardPayrollRecord.find(q).select('snapshot.bankName').lean();
+    const guards = await GuardPayrollRecord.find(q).select('employeeId snapshot.bankName snapshot.accountNumber').lean();
+    const banks = await this.bankDetails(guards as any);
     const counts = new Map<string, number>();
     for (const doc of guards) {
-      const bank = (doc as any).snapshot?.bankName?.trim() || 'CBE';
+      const bank = banks.get(String(doc._id))?.bankName;
+      if (!bank) continue;
       counts.set(bank, (counts.get(bank) || 0) + 1);
     }
     return Array.from(counts.entries())
@@ -1527,23 +1566,25 @@ export class GuardPayrollRunService {
   /** Export bank disbursement batch CSV for an approved run/site. */
   static async exportBankDisbursement(runId: string, bankFilter?: string, siteId?: string) {
     const { run, records, siteKey } = await this.exportContext(runId, 'bank payment instructions', siteId);
+    const banks = await this.bankDetails(records);
+    const bankOf = (r: (typeof records)[number]) => banks.get(String(r._id))!;
     const filtered = bankFilter && bankFilter !== 'ALL'
-      ? records.filter((r) => (r.snapshot.bankName || '').toLowerCase().includes(bankFilter.toLowerCase()))
+      ? records.filter((r) => bankOf(r).bankName.toLowerCase().includes(bankFilter.toLowerCase()))
       : records;
     if (!filtered.length) {
       throw ApiError.badRequest(`No approved guard payroll records match bank "${bankFilter}"${siteKey ? ' at the selected site' : ''} in ${run.periodKey}.`);
     }
 
-    const invalid = filtered.filter((r) => !r.snapshot.bankName?.trim() || !r.snapshot.accountNumber?.trim() || !Number.isFinite(r.netPay) || r.netPay < 0);
-    if (invalid.length) throw ApiError.badRequest(`Correct bank details or invalid payable amounts before exporting: ${invalid.map((r) => r.snapshot.employeeCode).join(', ')}`);
+    const invalid = filtered.filter((r) => !bankOf(r).bankName || !bankOf(r).accountNumber || !Number.isFinite(r.netPay) || r.netPay < 0);
+    if (invalid.length) throw ApiError.badRequest(`Correct bank details or invalid payable amounts before exporting. Missing accounts can be added in Guards → Bank accounts. Guards: ${invalid.map((r) => r.snapshot.employeeCode).join(', ')}`);
     if (new Set(filtered.map((r) => r.employeeId.toString())).size !== filtered.length) throw ApiError.conflict('Duplicate guard records detected in bank instructions.');
     const csvCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
     const headers = ['Employee Code', 'Beneficiary Full Name', 'Bank Name', 'Account Number', 'Net Pay (ETB)', 'Reference', 'Narration'];
     const rows = filtered.map((r) => [
       csvCell(r.snapshot.employeeCode || ''),
       csvCell(r.snapshot.fullName || ''),
-      csvCell(r.snapshot.bankName || ''),
-      csvCell(r.snapshot.accountNumber || ''),
+      csvCell(bankOf(r).bankName),
+      csvCell(bankOf(r).accountNumber),
       r.netPay.toFixed(2),
       `"PAY-${run.periodKey}-${r.snapshot.employeeCode || ''}"`,
       `"Vital Security Guard Salary ${run.periodKey}"`,
@@ -1647,6 +1688,7 @@ export class GuardPayrollRunService {
       : '';
 
     const saved = record.toObject();
+    const bank = (await this.bankDetails([record])).get(String(record._id))!;
     return {
       company: {
         name: 'VITAL SECURITY SERVICES PLC',
@@ -1659,8 +1701,8 @@ export class GuardPayrollRunService {
         id: record.employeeId,
         code: record.snapshot.employeeCode,
         fullName: fullName || record.snapshot.fullName,
-        bankName: record.snapshot.bankName,
-        accountNumber: record.snapshot.accountNumber,
+        bankName: bank.bankName || undefined,
+        accountNumber: bank.accountNumber || undefined,
         pensionEnrolled: record.snapshot.pensionEnrolled,
       },
       earnings: {
