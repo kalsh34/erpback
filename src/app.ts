@@ -60,7 +60,8 @@ const corsOrigins = config.corsOrigin
 const allowAnyOrigin = corsOrigins.length === 0 || corsOrigins.includes('*');
 
 app.use(cors(allowAnyOrigin ? {} : { origin: corsOrigins }));
-app.use(express.json({ limit: '10mb' }));
+// The mail provider signs the exact bytes it sends, so those are kept for that one address.
+app.use(express.json({ limit: '10mb', verify: (req, _res, buf) => { if ((req as express.Request).originalUrl?.startsWith('/api/crm/mail/events')) (req as any).rawBody = buf; } }));
 app.use(morgan('dev'));
 app.use(requestLogger);
 

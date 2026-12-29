@@ -57,11 +57,11 @@ function allRoutes(): Route[] {
   return out;
 }
 /** Needs no grant: signing in, one's own profile and notices, and placeholders. */
-const OPEN = [/^\/api\/health$/, /^\/api\/auth\/(login|me|change-password|profile|avatar)$/, /^\/api\/notifications/, /^\/api\/v2\/(inventory|manufacturing|projects)/, /^\/api\/crm\/inbound\/lead$/, /^\/api\/assistant\/(status|suggestions)$/];
+const OPEN = [/^\/api\/health$/, /^\/api\/auth\/(login|me|change-password|profile|avatar)$/, /^\/api\/notifications/, /^\/api\/v2\/(inventory|manufacturing|projects)/, /^\/api\/crm\/inbound\/lead$/, /^\/api\/crm\/mail\/(unsubscribe\/:token|events)$/, /^\/api\/assistant\/(status|suggestions)$/];
 /** Not a GET, but only reads. */
-const READS = ['/api/assistant/ask', '/api/crm/ask', '/api/employees/duplicates/check', '/api/employees/duplicates/check-guarantor', '/api/rotations/:id/validate'];
+const READS = ['/api/assistant/ask', '/api/crm/ask', '/api/crm/views', '/api/crm/views/:id', '/api/employees/duplicates/check', '/api/employees/duplicates/check-guarantor', '/api/rotations/:id/validate'];
 /** Decided inside a handler, not at the route. */
-const INSIDE = new Set<string>([P.GUARD_ATTENDANCE_FUTURE, P.FLEET_FUEL_OVERRIDE, P.SETTINGS_READ, P.ASSISTANT_USE, P.REPORT_READ, ...Object.keys(ASSISTANT_TOPICS)]);
+const INSIDE = new Set<string>([P.GUARD_ATTENDANCE_FUTURE, P.FLEET_FUEL_OVERRIDE, P.SETTINGS_READ, P.ASSISTANT_USE, P.REPORT_READ, P.CRM_TEAM, P.CRM_MARGIN, P.CRM_ASSIGN, P.CRM_CONFIDENTIAL, ...Object.keys(ASSISTANT_TOPICS)]);
 
 let base = '';
 type Reply = { status: number; data: any; message: string };
@@ -135,7 +135,7 @@ async function sweep(guarded: Route[]) {
   const writes = guarded.filter((r) => r.method !== 'GET' && !READS.includes(r.path));
   check('there are many buttons to try', writes.length > 150);
   check('a read-only account is refused by every button that changes something', await each(reader, writes), []);
-  const reads = guarded.filter((r) => r.method === 'GET' && !/^\/api\/(users|audit-logs|sos|staff-attendance|attendance\/shifts)|module-reports\/(users|audit)|export|leave-cover|guards\/bank-accounts|crm\/(import|settings)|settings$|guard-payroll\/my$/.test(r.path));
+  const reads = guarded.filter((r) => r.method === 'GET' && !/^\/api\/(users|audit-logs|sos|staff-attendance|attendance\/shifts)|module-reports\/(users|audit)|export|leave-cover|guards\/bank-accounts|crm\/(import|settings|handovers|campaigns|segments)|settings$|guard-payroll\/my$/.test(r.path));
   const refused: string[] = [];
   for (let i = 0; i < reads.length; i += 12) await Promise.all(reads.slice(i, i + 12).map(async (r) => { if ((await reader.call('GET', url(r))).status === 403) refused.push(r.path); }));
   check('but it can open every page', refused, []);

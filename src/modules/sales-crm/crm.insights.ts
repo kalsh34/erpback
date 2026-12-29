@@ -1,7 +1,7 @@
 import { CrmAccount, CrmActivity, CrmContact, CrmDeal } from '../../models/Crm';
 import { BiText } from '../../models/Crm';
 import { DAY, bi, daysBetween, forecast, round2 } from './crm.engine';
-import { CONTACT_TYPES, Scored, getPipeline, getSettings, scoreDeals } from './crm.core';
+import { CONTACT_TYPES, Ctx, Scored, getPipeline, getSettings, hiddenDeals, scoreDeals, visible, withoutCosts } from './crm.core';
 
 const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
@@ -15,9 +15,9 @@ export function forecastMonths(open: Scored[], won: Scored[], months: number, no
   });
 }
 
-export async function insights(now = new Date()): Promise<Record<string, any>> {
+export async function insights(ctx: Ctx, now = new Date()): Promise<Record<string, any>> {
   const [open, closed, pipeline, settings, contacts, touches] = await Promise.all([
-    scoreDeals({ status: 'OPEN' }, now), scoreDeals({ status: { $in: ['WON', 'LOST'] } }, now), getPipeline(), getSettings(),
+    scoreDeals({ status: 'OPEN', ...visible(ctx) }, now), scoreDeals({ status: { $in: ['WON', 'LOST'] }, ...visible(ctx) }, now), getPipeline(), getSettings(),
     CrmContact.aggregate([{ $match: { archivedAt: null } }, { $group: { _id: '$accountId', n: { $sum: 1 } } }]), CrmActivity.aggregate([{ $match: { type: { $in: CONTACT_TYPES }, dealId: { $ne: null } } }, { $group: { _id: '$dealId', n: { $sum: 1 }, first: { $min: '$at' } } }]),
   ]);
   const recent = closed.filter((d) => daysBetween(new Date(d.closedAt), now) <= 365);
@@ -65,13 +65,14 @@ export async function insights(now = new Date()): Promise<Record<string, any>> {
     stages, forecast: fc, target: settings.monthlyTarget, months, reasons: [...reasons.values()].sort((a, b) => b.count - a.count), sources, owners: group([...open, ...recent], (d) => d.ownerName), playbook, notes };
 }
 
-export async function kpis(userId: string | undefined, now = new Date()): Promise<Record<string, any>> {
+export async function kpis(ctx: Ctx, now = new Date()): Promise<Record<string, any>> {
+  const userId = ctx.userId; const hidden = await hiddenDeals(ctx);
   const [open, won, settings, tasks, clients] = await Promise.all([
-    scoreDeals({ status: 'OPEN' }, now), scoreDeals({ status: 'WON', closedAt: { $gte: new Date(now.getFullYear(), now.getMonth(), 1) } }, now), getSettings(),
-    CrmActivity.find({ type: 'TASK', doneAt: null, dueAt: { $lte: new Date(now.getTime() + 7 * DAY) }, $or: [{ ownerId: userId || null }, { ownerId: null }] }).sort({ dueAt: 1 }).limit(30).lean(),
+    scoreDeals({ status: 'OPEN', ...visible(ctx) }, now), scoreDeals({ status: 'WON', closedAt: { $gte: new Date(now.getFullYear(), now.getMonth(), 1) }, ...visible(ctx) }, now), getSettings(),
+    CrmActivity.find({ type: 'TASK', doneAt: null, dueAt: { $lte: new Date(now.getTime() + 7 * DAY) }, $or: [{ ownerId: userId || null }, { ownerId: null, dealId: { $nin: hidden } }] }).sort({ dueAt: 1 }).limit(30).lean(),
     CrmAccount.countDocuments({ archivedAt: null, status: 'CUSTOMER' }),
   ]);
   const names = new Map((await CrmAccount.find({ _id: { $in: tasks.map((t) => t.accountId) } }).select('name').lean()).map((a) => [String(a._id), a.name]));
   const month = forecastMonths(open, won, 1, now)[0];
-  return { month, target: settings.monthlyTarget, open: { count: open.length, value: round2(open.reduce((s, d) => s + d.value, 0)), monthly: round2(open.reduce((s, d) => s + d.monthlyValue, 0)) }, atRisk: open.filter((d) => d.atRisk).sort((a, b) => b.value - a.value).slice(0, 5), atRiskCount: open.filter((d) => d.atRisk).length, clients, tasks: tasks.map((t) => ({ ...t, accountName: names.get(String(t.accountId)) || '' })), deals: await CrmDeal.countDocuments({ archivedAt: null }) };
+  return { month, target: settings.monthlyTarget, open: { count: open.length, value: round2(open.reduce((s, d) => s + d.value, 0)), monthly: round2(open.reduce((s, d) => s + d.monthlyValue, 0)) }, atRisk: open.filter((d) => d.atRisk).sort((a, b) => b.value - a.value).slice(0, 5).map((d) => withoutCosts(d, ctx)), atRiskCount: open.filter((d) => d.atRisk).length, clients, tasks: tasks.map((t) => ({ ...t, accountName: names.get(String(t.accountId)) || '' })), deals: await CrmDeal.countDocuments({ archivedAt: null, ...visible(ctx) }) };
 }

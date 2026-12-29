@@ -3,7 +3,7 @@ import { CrmActivity, CrmContact, ICrmPipeline } from '../../models/Crm';
 import { User } from '../../models/User';
 import { ApiError } from '../../common/ApiError';
 import { Captured, CrmQuery, EMPTY_QUERY, daysBetween, readNote, readQuery, redact } from './crm.engine';
-import { CONTACT_TYPES, Ctx, Scored, getSettings, scoreDeals, oid } from './crm.core';
+import { assertSee, liveDeal, withoutCosts, CONTACT_TYPES, Ctx, Scored, getSettings, scoreDeals, oid } from './crm.core';
 
 /**
  * WRITING AND READING HELP. Every function has a built-in version that needs no
@@ -76,6 +76,7 @@ function template(purpose: Purpose, d: Scored, am: boolean, v: { contact: string
 }
 
 export async function draftMessage(dealId: unknown, input: { purpose?: unknown; language?: unknown; channel?: unknown; contactId?: unknown; plain?: boolean }, ctx: Ctx) {
+  assertSee(await liveDeal(dealId), ctx);
   const [d] = await scoreDeals({ _id: oid(dealId, 'deal') });
   if (!d) throw ApiError.notFound('Deal not found');
   const people = await CrmContact.find({ accountId: d.accountId, archivedAt: null }).lean();
@@ -103,7 +104,8 @@ export async function draftMessage(dealId: unknown, input: { purpose?: unknown; 
 }
 
 // ── Meeting brief ──────────────────────────────────────────────────────────
-export async function meetingBrief(dealId: unknown, now = new Date()) {
+export async function meetingBrief(dealId: unknown, ctx: Ctx, now = new Date()) {
+  assertSee(await liveDeal(dealId), ctx);
   const [d] = await scoreDeals({ _id: oid(dealId, 'deal') }, now);
   if (!d) throw ApiError.notFound('Deal not found');
   const [people, recent] = await Promise.all([
@@ -128,5 +130,5 @@ export async function meetingBrief(dealId: unknown, now = new Date()) {
     summary = (await askText('Summarise these sales notes in at most 4 short sentences for someone about to meet this client. Only use what is written. Keep every {{TOKEN}} as written.', text)) ?? '';
     for (const [n, m] of swap) summary = summary.split(m).join(n); // The first match for a token is the full name.
   }
-  return { deal: d, people, ask: ask.slice(0, 5), summary, recent: recent.map((a) => ({ _id: a._id, type: a.type, at: a.at, daysAgo: daysBetween(a.at, now), subject: a.subject, body: a.body.slice(0, 280) })) };
+  return { deal: withoutCosts(d, ctx), people, ask: ask.slice(0, 5), summary, recent: recent.map((a) => ({ _id: a._id, type: a.type, at: a.at, daysAgo: daysBetween(a.at, now), subject: a.subject, body: a.body.slice(0, 280) })) };
 }

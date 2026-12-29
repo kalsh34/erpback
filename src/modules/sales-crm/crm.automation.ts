@@ -1,4 +1,4 @@
-import { CrmActivity, CrmAgentAction, CrmAutomation, CrmDeal, ICrmDeal, Trigger } from '../../models/Crm';
+import { CrmAccount, CrmActivity, CrmAgentAction, CrmAutomation, CrmDeal, ICrmDeal, Trigger } from '../../models/Crm';
 import { NotificationService } from '../notifications/notification.service';
 import { PERMISSIONS } from '../../types';
 import { DAY, bi } from './crm.engine';
@@ -12,7 +12,9 @@ export async function fire(trigger: Trigger, deal: ICrmDeal, onlyRule?: unknown)
   for (const r of rules) {
     if (r.stage && r.stage !== deal.stage) continue;
     if (r.minValue && deal.value < r.minValue) continue;
-    const text = (r.text || r.name).replace(/\{deal\}/g, deal.title).replace(/\{code\}/g, deal.code);
+    const client = /\{client\}/.test(r.text || r.name) ? (await CrmAccount.findById(deal.accountId).select('name').lean())?.name ?? '' : '';
+    const words: Record<string, string> = { deal: deal.title, code: deal.code, client };
+    const text = (r.text || r.name).replace(/\{(deal|code|client)\}/g, (_, k) => words[k]).slice(0, 300);
     const link = `/crm/deals/${deal._id}`;
     let status: 'EXECUTED' | 'FAILED' = 'EXECUTED'; let result = '';
     try {

@@ -1,11 +1,11 @@
-import { CrmAccount, CrmActivity, CrmAgentAction, CrmContact, CrmDeal, CrmSettings, ActionKind, AgentKey, BiText, ICrmAgentAction, ICrmDeal } from '../../models/Crm';
+import { CrmAccount, CrmActivity, CrmAgentAction, CrmContact, CrmDeal, CrmSettings, ActionKind, AgentKey, BiText, ICrmAgentAction } from '../../models/Crm';
 import { Company } from '../../models/Company';
 import { ProformaCompany } from '../../models/ProformaCompany';
 import { ApiError } from '../../common/ApiError';
 import { PERMISSIONS } from '../../types';
 import { DAY, bi, nameKey } from './crm.engine';
-import { Ctx, Scored, createDeal, getPipeline, getSettings, liveAccount, liveDeal, mergeAccounts, moveDeal, need, oid, owners, scoreDeals, system, updateDeal } from './crm.core';
-import { clientHealth, createQuote, renewals } from './crm.erp';
+import { Ctx, Scored, assertChange, getPipeline, getSettings, liveAccount, liveDeal, mergeAccounts, moveDeal, need, oid, owners, scoreDeals, updateDeal } from './crm.core';
+import { clientHealth, createQuote, renewals, startRenewal } from './crm.erp';
 import { draftMessage } from './crm.ai';
 import { fireIdle } from './crm.automation';
 
@@ -38,8 +38,10 @@ const AGENT_RULES: Record<AgentKey, Agent> = {
         const pick = [...team].sort((a, b) => load.get(a._id)! - load.get(b._id)!)[0]; load.set(pick._id, load.get(pick._id)! + 1);
         out.push({ kind: 'ASSIGN_OWNER', title: bi(`Give "${d.title}" to ${pick.name}`, `"${d.title}"ን ለ${pick.name} ስጥ`), why: bi(`Nobody owns this deal. ${pick.name} has the fewest open deals.`, `ይህ ስምምነት ኃላፊ የለውም። ${pick.name} ያሉት ክፍት ስምምነቶች አነስተኛ ናቸው።`), priority: 90, payload: { ownerId: pick._id }, dedupeKey: `owner:${d._id}`, dealId: d._id, accountId: d.accountId });
       }
-      if (d.facts.stageIndex !== 0) continue;
-      const next = pipeline.stages[1];
+      // The stage where a need is known to be real. A pipeline edited by hand may not have it.
+      const goal = pipeline.stages.findIndex((s) => s.key === 'qualified'); const target = goal > 0 ? goal : 1;
+      if (d.facts.stageIndex >= target) continue;
+      const next = pipeline.stages[target];
       if (!d.needs.length && !d.monthlyValue && d.facts.ageDays >= 1) out.push(taskFor(d, 'needs', 60, bi('ask how many guards, which shifts and where', 'ስንት ጥበቃ፣ በየትኛው ፈረቃ እና የት እንደሆነ ጠይቅ'), bi('The lead has no guard posts or value yet, so it cannot be priced.', 'ጥያቄው የጥበቃ ብዛት ወይም ዋጋ ስለሌለው ዋጋ ማውጣት አይቻልም።')));
       else if (next && d.monthlyValue > 0 && d.lastActivityAt && reachable.has(String(d.accountId))) out.push({ kind: 'MOVE_STAGE', title: bi(`Move "${d.title}" to ${next.name.en}`, `"${d.title}"ን ወደ ${next.name.am} አዛውር`), why: bi('We can reach them, we have talked, and the need is clear.', 'ልናገኛቸው እንችላለን፣ ተነጋግረናል፣ ፍላጎቱም ግልጽ ነው።'), priority: 55, payload: { stage: next.key, from: d.stage }, dedupeKey: `qualify:${d._id}`, dealId: d._id, accountId: d.accountId });
     }
@@ -96,16 +98,16 @@ const AGENT_RULES: Record<AgentKey, Agent> = {
   },
 
   async QUOTE({ deals }) {
-    return deals.filter((d) => d.needs.length && ['NONE'].includes(d.facts.proforma)).map((d) => d.account?.proformaCompanyId && d.siteName
+    return deals.filter((d) => d.needs.length && d.path !== 'TENDER' && ['NONE'].includes(d.facts.proforma)).map((d) => d.account?.proformaCompanyId && d.siteName
       ? { kind: 'CREATE_PROFORMA_DRAFT' as const, title: bi(`Prepare a proforma for "${d.title}"`, `ለ"${d.title}" ፕሮፎርማ አዘጋጅ`), why: bi('Posts, prices, client and site are all known. You can check the draft before it is issued.', 'የጥበቃ ቦታ፣ ዋጋ፣ ደንበኛ እና ሳይት ሁሉም ይታወቃሉ። ከመላኩ በፊት ረቂቁን ማየት ይችላሉ።'), priority: 80, payload: {}, dedupeKey: `quote:${d._id}`, dealId: d._id, accountId: d.accountId }
       : taskFor(d, 'quote-info', 65, !d.siteName ? bi('add the site name so the proforma can be made', 'ፕሮፎርማ ለማዘጋጀት የሳይቱን ስም አስገባ') : bi('get the TIN and address so the proforma can be made', 'ፕሮፎርማ ለማዘጋጀት TIN እና አድራሻ ጠይቅ'), bi('The posts are priced, but the proforma still needs this.', 'የጥበቃ ቦታዎቹ ዋጋ ወጥቶላቸዋል፣ ፕሮፎርማው ግን ይህን ይፈልጋል።')));
   },
 
   async RENEWAL({ deals, now }) {
     const out: Proposal[] = []; const due = await renewals(now);
-    for (const { account: a, health: h } of due) {
-      if (h.renewing) continue;
-      out.push({ kind: 'CREATE_RENEWAL_DEAL', title: bi(`Start the renewal with ${a.name}`, `ከ${a.name} ጋር እድሳት ጀምር`), why: h.daysLeft < 0 ? bi(`The agreement ended ${-h.daysLeft} days ago and ${h.actual} guards are still there.`, `ውሉ ከ${-h.daysLeft} ቀናት በፊት አብቅቷል፣ ${h.actual} ጥበቃዎች ግን አሁንም እዚያ ናቸው።`) : bi(`The agreement ends in ${h.daysLeft} days. ${h.agreed} guards depend on it.`, `ውሉ በ${h.daysLeft} ቀናት ያበቃል። ${h.agreed} ጥበቃዎች በእሱ ላይ ይመካሉ።`), priority: h.daysLeft <= 30 ? 95 : 78, payload: { endsAt: h.endsAt }, dedupeKey: `renew:${a._id}:${h.endsAt.toISOString().slice(0, 10)}`, accountId: a._id });
+    for (const h of due) {
+      if (h.renewing) continue; const a = h.account;
+      out.push({ kind: 'CREATE_RENEWAL_DEAL', title: bi(`Start the renewal with ${a.name}`, `ከ${a.name} ጋር እድሳት ጀምር`), why: h.daysLeft < 0 ? bi(`The agreement ended ${-h.daysLeft} days ago${h.actual ? ` and ${h.actual} guards are still there` : ''}.`, `ውሉ ከ${-h.daysLeft} ቀናት በፊት አብቅቷል${h.actual ? `፣ ${h.actual} ጥበቃዎች ግን አሁንም እዚያ ናቸው` : ''}።`) : bi(`The agreement ends in ${h.daysLeft} days. ${h.agreed} guards depend on it.`, `ውሉ በ${h.daysLeft} ቀናት ያበቃል። ${h.agreed} ጥበቃዎች በእሱ ላይ ይመካሉ።`), priority: h.daysLeft <= 30 ? 95 : 78, payload: { endsAt: h.endsAt, contractId: h.contract ? String(h.contract._id) : '' }, dedupeKey: `renew:${h.key}`, accountId: a._id });
     }
     const clients = await CrmAccount.find({ companyId: { $ne: null }, archivedAt: null, status: 'CUSTOMER' }); const health = await clientHealth(clients, now);
     const open = new Set(deals.map((d) => String(d.accountId))); const growth: { p: Proposal; size: number }[] = [];
@@ -121,7 +123,8 @@ const AGENT_RULES: Record<AgentKey, Agent> = {
 // ── Running the agents ─────────────────────────────────────────────────────
 export async function runAgents(ctx: Ctx, now = new Date()) {
   const settings = await getSettings();
-  const deals = await scoreDeals({ status: 'OPEN' }, now);
+  // A paused deal is left alone until the day somebody promised to look again.
+  const deals = (await scoreDeals({ status: 'OPEN' }, now)).filter((d) => !d.held || (d.hold?.until && new Date(d.hold.until) <= now));
   let proposed = 0; let done = 0; const errors: string[] = [];
   for (const [agent, rule] of Object.entries(AGENT_RULES) as [AgentKey, Agent][]) {
     const mode = settings.autonomy?.[agent] ?? 'SUGGEST';
@@ -173,11 +176,8 @@ async function execute(a: ICrmAgentAction, ctx: Ctx): Promise<string> {
       await account.save(); return 'linked';
     }
     case 'CREATE_RENEWAL_DEAL': {
-      const account = await liveAccount(a.accountId);
-      if (await CrmDeal.exists({ accountId: account._id, status: 'OPEN', kind: 'RENEWAL', archivedAt: null })) throw ApiError.conflict('A renewal is already open for this client');
-      const last: ICrmDeal | null = await CrmDeal.findOne({ accountId: account._id, status: 'WON', archivedAt: null }).sort({ closedAt: -1 });
-      const d = await createDeal({ accountId: account._id, title: `${account.name}: renewal`, kind: 'RENEWAL', source: 'Existing client', expectedCloseDate: p.endsAt, siteName: last?.siteName, siteAddress: last?.siteAddress, contractMonths: last?.contractMonths ?? 12 }, ctx, last ? ({ needs: last.needs, monthlyValue: last.monthlyValue, value: last.value } as any) : {});
-      await system(account._id, d._id, 'Renewal opened', a.agent, ctx); return `deal:${d._id}`;
+      const { deal } = await startRenewal(p.contractId ? { contractId: p.contractId } : { accountId: a.accountId }, { ...ctx, by: a.agent });
+      return `deal:${deal._id}`;
     }
     case 'MERGE_ACCOUNTS': await mergeAccounts(p.into, p.from, ctx); return 'merged';
     case 'CREATE_PROFORMA_DRAFT': return `proforma:${(await createQuote(a.dealId, {}, ctx))._id}`;
@@ -194,9 +194,11 @@ export async function decide(id: unknown, approve: boolean, ctx: Ctx) {
   const a = await CrmAgentAction.findById(oid(id, 'suggestion'));
   if (!a) throw ApiError.notFound('Suggestion not found');
   if (a.status !== 'PROPOSED') throw ApiError.conflict('Someone already decided on this suggestion');
+  if (a.dealId) assertChange(await liveDeal(a.dealId), ctx);
   if (!approve) return (await CrmAgentAction.findOneAndUpdate({ _id: a._id, status: 'PROPOSED' }, { status: 'DISMISSED', decidedBy: ctx.userId || null, decidedAt: new Date() }, { new: true })) ?? a;
   if (a.kind === 'MERGE_ACCOUNTS') need(ctx, 'merge clients', PERMISSIONS.CRM_ARCHIVE);
   if (a.kind === 'CREATE_PROFORMA_DRAFT') need(ctx, 'create proformas', PERMISSIONS.PROFORMA_WRITE);
+  if (a.kind === 'ASSIGN_OWNER' && String((a.payload as any).ownerId) !== String(ctx.userId)) need(ctx, 'give deals to somebody else', PERMISSIONS.CRM_ASSIGN);
   return carryOut(a, ctx, false);
 }
 

@@ -37,6 +37,7 @@ router.post('/', authorize(PERMISSIONS.EMPLOYEE_CREATE, PERMISSIONS.EMPLOYEE_UPD
   try {
     if (!req.file) { res.status(400).json({ success: false, message: 'No file provided' }); return; }
     const { entityType, entityId, title, description } = req.body;
+    if (isCrm(entityType)) { fs.unlink(req.file.path, () => undefined); res.status(400).json({ success: false, message: 'Attach this file from the CRM page' }); return; }
 
     const fileData = {
       filename: req.file.filename,
@@ -88,8 +89,12 @@ router.post('/', authorize(PERMISSIONS.EMPLOYEE_CREATE, PERMISSIONS.EMPLOYEE_UPD
   } catch (err) { next(err); }
 });
 
+/** Files of the CRM have their own rules and their own routes under /api/crm/files. */
+const isCrm = (t: unknown) => /^crm-/i.test(String(t ?? ''));
+
 router.get('/:entityType/:entityId', authorize(PERMISSIONS.EMPLOYEE_READ), async (req, res, next) => {
   try {
+    if (isCrm(req.params.entityType)) { res.status(404).json({ success: false, message: 'File not found' }); return; }
     const files = await FileAttachment.find({
       entityType: req.params.entityType,
       entityId: req.params.entityId,
@@ -101,7 +106,7 @@ router.get('/:entityType/:entityId', authorize(PERMISSIONS.EMPLOYEE_READ), async
 router.delete('/:id', authorize(PERMISSIONS.EMPLOYEE_UPDATE), async (req, res, next) => {
   try {
     const file = await FileAttachment.findById(req.params.id);
-    if (!file) { res.status(404).json({ success: false, message: 'File not found' }); return; }
+    if (!file || isCrm(file.entityType)) { res.status(404).json({ success: false, message: 'File not found' }); return; }
     const filePath = path.join(uploadDir, file.filename);
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     await FileAttachment.findByIdAndDelete(req.params.id);

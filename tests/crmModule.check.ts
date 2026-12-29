@@ -211,17 +211,22 @@ async function main() {
   await mk('status', { status: 'ACCEPTED' }); check('the owner hears that it was accepted', await until(async () => (await Notification.countDocuments({ userId: seller.id, title: 'Proforma accepted' })) === 1), true);
   const scored = (await seller.call('GET', `/deals/${deal._id}`)).data.deal; check('an accepted proforma lifts the chance', scored.chance > 80, true);
 
-  // Won, lost, handoff
+  // Won, lost, handover
   check('losing needs a reason', (await seller.call('POST', `/deals/${quietDeal._id}/lose`, {})).status, 400);
   check('an open deal cannot be handed over', (await admin.call('POST', `/deals/${deal._id}/handoff`, {})).status, 400);
   check('win', (await seller.call('POST', `/deals/${deal._id}/win`, {})).data.status, 'WON'); check('winning twice is refused', (await seller.call('POST', `/deals/${deal._id}/win`, {})).status, 400);
   check('the won rule told the owner', await until(async () => (await Notification.countDocuments({ message: 'Won D-0001' })) === 1), true);
-  const plan = (await admin.call('GET', `/deals/${deal._id}/handoff`)).data; check('handoff preview', [plan.willCreateCompany, plan.manpower, plan.site.siteCode, plan.toHire], [true, 6, 'VSP-T8', 3]);
-  check('a used site code is refused before anything is created', [(await admin.call('POST', `/deals/${deal._id}/handoff`, { siteCode: 'VSP-T7', location: 'Bole' })).status, await Company.countDocuments()], [409, 1]);
-  const hand = await Promise.all([1, 2, 3].map(() => admin.call('POST', `/deals/${deal._id}/handoff`, { location: 'Bole' })));
-  check('handoff at the same time runs once', [hand.filter((h) => h.status === 200).length, await Company.countDocuments(), await Site.countDocuments()], [1, 2, 2]);
+  check('Operations needs a person to call', (await admin.call('POST', `/deals/${deal._id}/handoff`, { start: new Date(), locations: [{ siteName: 'Main hotel', location: 'Bole', guards: 6 }] })).message, 'Operations still needs: A person at the client, with a phone or email');
+  await seller.call('POST', '/contacts', { accountId: made.data._id, name: 'Abel', phone: '0922112234', role: 'DECISION_MAKER' });
+  const place = { siteName: 'Main hotel', location: 'Bole', siteType: 'COMMERCIAL', guards: 6 };
+  const sentOver = await admin.call('POST', `/deals/${deal._id}/handoff`, { start: new Date(), locations: [place] }); check('Sales sends the deal to Operations: nothing is created yet', [sentOver.status, sentOver.data?.state, await Company.countDocuments(), await Site.countDocuments()], [200, 'PENDING', 1, 1]);
+  check('sending it twice is refused', (await admin.call('POST', `/deals/${deal._id}/handoff`, { start: new Date(), locations: [place] })).status, 409);
+  const keyOf = sentOver.data.package.locations[0].key;
+  check('a used site code is refused before anything is created', [(await admin.call('POST', `/handovers/${deal._id}/accept`, { locations: [{ key: keyOf, siteCode: 'VSP-T7' }] })).status, await Company.countDocuments()], [409, 1]);
+  const hand = await Promise.all([1, 2, 3].map(() => admin.call('POST', `/handovers/${deal._id}/accept`, {})));
+  check('accepting at the same time runs once', [hand.filter((h) => h.status === 200).length, await Company.countDocuments(), await Site.countDocuments()], [1, 2, 2]);
   const site = (await Site.findOne({ siteCode: 'VSP-T8' }))!; check('the site carries the agreed guards and dates', [site.agreedManpower, site.actualManpower, !!site.agreementEndDate], [6, 0, true]);
-  check('the proforma is converted', (await Proforma.findById(quote.data._id))!.status, 'CONVERTED'); check('a handed-over deal cannot be reopened', (await seller.call('POST', `/deals/${deal._id}/reopen`)).status, 400);
+  check('the proforma is converted', (await Proforma.findById(quote.data._id))!.status, 'CONVERTED'); check('a handed-over deal cannot be reopened', (await seller.call('POST', `/deals/${deal._id}/reopen`, { why: 'x' })).status, 400);
 
   // Leads from the website
   const web = as(''); check('no key, no lead', (await web('POST', '/inbound/lead', { company: 'W', phone: '0977000000' })).status, 401);

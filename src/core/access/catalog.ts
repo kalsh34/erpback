@@ -109,6 +109,9 @@ export const ACCESS_CATALOG: AccessModule[] = [
       work(P.ROTATION_RUN, 'Start, pause, finish or cancel', 'ማስጀመር፣ ማቆም፣ መጨረስ ወይም መሰረዝ'),
       remove(P.ROTATION_DELETE, 'Delete a rotation', 'ሽክርክሪት መሰረዝ'),
     ]),
+    group('handovers', 'New sites from Sales', 'ከሽያጭ የሚመጡ አዲስ ሳይቶች', [
+      approve(P.CRM_HANDOVER, 'Accept a handover, send it back or finish it', 'ርክክብ መቀበል፣ መመለስ ወይም መጨረስ', { needs: [P.SITE_CREATE] }),
+    ]),
     group('sos', 'Emergency alerts (SOS)', 'የአደጋ ጊዜ ጥሪ', [
       view(P.SOS_READ, 'View alerts', 'ጥሪዎችን ማየት'),
       work(P.SOS_MANAGE, 'Answer and close alerts', 'ጥሪ መመለስ እና መዝጋት'),
@@ -203,7 +206,8 @@ export const ACCESS_CATALOG: AccessModule[] = [
     group('proforma', 'Proformas', 'ፕሮፎርማ', [
       view(P.SERVICE_READ, 'View proformas, clients and prices', 'ፕሮፎርማ፣ ደንበኞች እና ዋጋ ማየት'),
       work(P.PROFORMA_WRITE, 'Create or edit a proforma', 'ፕሮፎርማ መፍጠር ወይም ማስተካከል'),
-      approve(P.PROFORMA_ISSUE, 'Issue a proforma', 'ፕሮፎርማ ማውጣት'),
+      approve(P.PROFORMA_ISSUE, 'Approve and issue a proforma', 'ፕሮፎርማ ማጽደቅ እና ማውጣት'),
+      approve(P.PROFORMA_DISCOUNT, 'Approve a discount', 'ቅናሽ ማጽደቅ'),
       work(P.PROFORMA_STATUS, 'Record the client\'s answer', 'የደንበኛ ምላሽ መመዝገብ'),
       work(P.PROFORMA_CLIENT, 'Add or edit clients and their sites', 'ደንበኛ እና ሳይቱን መጨመር ወይም ማስተካከል'),
       setup(P.PROFORMA_ROLE, 'Change service roles and prices', 'የአገልግሎት አይነት እና ዋጋ መቀየር'),
@@ -212,14 +216,38 @@ export const ACCESS_CATALOG: AccessModule[] = [
 
   { key: 'crm', en: 'Sales & CRM', am: 'ሽያጭ እና ደንበኞች', groups: [
     group('crm', 'Sales & CRM', 'ሽያጭ እና ደንበኞች', [
-      view(P.CRM_READ, 'View clients, deals and insights', 'ደንበኞች፣ ስምምነቶች እና ትንታኔ ማየት'),
+      view(P.CRM_READ, 'View clients and their own deals', 'ደንበኞችን እና የራስን ስምምነቶች ማየት'),
+      view(P.CRM_TEAM, 'View the deals of the whole team', 'የመላ ቡድኑን ስምምነቶች ማየት'),
+      view(P.CRM_MARGIN, 'View our costs and margins', 'ወጪ እና ትርፍ ማየት'),
       work(P.CRM_WRITE, 'Add or edit clients, contacts and notes', 'ደንበኛ፣ ተጠሪ እና ማስታወሻ መጨመር ወይም ማስተካከል'),
-      work(P.CRM_DEAL, 'Create, edit and move deals', 'ስምምነት መፍጠር፣ ማስተካከል እና ማሳለፍ'),
+      work(P.CRM_DEAL, 'Create, edit and move their own deals', 'የራስን ስምምነት መፍጠር፣ ማስተካከል እና ማሳለፍ'),
+      work(P.CRM_SURVEY, 'Plan and write site surveys', 'የቦታ ጥናት ማቀድ እና መጻፍ'),
+      approve(P.CRM_SURVEY_APPROVE, 'Approve a survey report', 'የቦታ ጥናት ሪፖርት ማጽደቅ'),
+      approve(P.CRM_ASSIGN, 'Change anyone\'s deal, give it to somebody else, allow an exception', 'የማንንም ስምምነት መቀየር፣ ለሌላ መስጠት፣ ልዩ ፈቃድ መስጠት'),
       approve(P.CRM_CLOSE, 'Mark a deal won or lost', 'ስምምነት አሸነፈ ወይም ተሸነፈ ማለት'),
-      approve(P.CRM_HANDOFF, 'Hand a won deal to Operations', 'ያሸነፈ ስምምነት ለኦፕሬሽን ማስተላለፍ', { needs: [P.SITE_CREATE] }),
+      approve(P.CRM_HANDOFF, 'Send a won deal to Operations', 'ያሸነፈ ስምምነት ለኦፕሬሽን መላክ'),
       approve(P.CRM_AGENT, 'Run and approve suggested actions', 'የቀረቡ እርምጃዎችን ማስኬድ እና ማጽደቅ'),
       remove(P.CRM_ARCHIVE, 'Merge or archive clients and deals', 'ደንበኛ እና ስምምነት ማዋሃድ ወይም ማስቀመጥ'),
       setup(P.CRM_SETTINGS, 'Change CRM settings and rules', 'የሽያጭ ቅንብር እና ደንብ መቀየር'),
+    ]),
+    group('crm-tenders', 'Tenders', 'ጨረታ', [
+      work(P.CRM_TENDER, 'Add and prepare tenders', 'ጨረታ መጨመር እና ማዘጋጀት', { needs: [P.CRM_READ] }),
+      approve(P.CRM_TENDER_APPROVE, 'Decide go or no-go and approve a bid', 'መሳተፍን መወሰን እና የጨረታ ሰነድ ማጽደቅ', { needs: [P.CRM_READ] }),
+    ]),
+    group('crm-contracts', 'Agreements', 'ውሎች', [
+      view(P.CRM_CONTRACT_READ, 'View client agreements', 'የደንበኛ ውሎችን ማየት', { needs: [P.CRM_READ] }),
+      work(P.CRM_CONTRACT, 'Prepare and renew agreements', 'ውል ማዘጋጀት እና ማደስ'),
+      approve(P.CRM_CONTRACT_APPROVE, 'Approve, sign off, change or end an agreement', 'ውል ማጽደቅ፣ ፊርማ መመዝገብ፣ መቀየር ወይም ማቋረጥ'),
+    ]),
+    group('crm-email', 'Email to clients', 'ለደንበኞች ኢሜይል', [
+      work(P.CRM_EMAIL, 'Write and send an email to one person', 'ለአንድ ሰው ኢሜይል መጻፍ እና መላክ', { needs: [P.CRM_READ] }),
+      work(P.CRM_CAMPAIGN, 'Prepare campaigns, templates and groups', 'ዘመቻ፣ ቅጽ እና ቡድን ማዘጋጀት', { needs: [P.CRM_READ] }),
+      approve(P.CRM_CAMPAIGN_APPROVE, 'Approve and send a campaign', 'ዘመቻ ማጽደቅ እና መላክ', { needs: [P.CRM_READ] }),
+    ]),
+    group('crm-reports', 'Sales reports', 'የሽያጭ ሪፖርት', [
+      view(P.CRM_REPORT, 'Open the sales reports', 'የሽያጭ ሪፖርት መክፈት', { needs: [P.CRM_READ] }),
+      view(P.CRM_CONFIDENTIAL, 'View confidential complaints and site security details', 'ምስጢራዊ ቅሬታ እና የቦታ ደህንነት ዝርዝር ማየት', { needsAny: [P.CRM_READ] }),
+      work(P.CRM_EXPORT, 'Download lists and reports to Excel', 'ዝርዝር እና ሪፖርት ወደ ኤክሴል ማውረድ', { needsAny: [P.CRM_READ] }),
     ]),
   ] },
 
@@ -316,8 +344,12 @@ export const ACCESS_SPLIT: Partial<Record<Permission, Permission[]>> = {
   [P.FLEET_FUEL_MANAGE]: [P.FLEET_FUEL_DELETE],
   [P.SERVICE_MANAGE]: [P.PROFORMA_CLIENT, P.PROFORMA_ROLE, P.PROFORMA_WRITE, P.PROFORMA_STATUS],
   [P.PROFORMA_ISSUE]: [P.PROFORMA_CLIENT, P.PROFORMA_ROLE, P.PROFORMA_WRITE, P.PROFORMA_STATUS],
-  [P.CRM_WRITE]: [P.CRM_DEAL, P.CRM_CLOSE, P.CRM_HANDOFF, P.CRM_AGENT],
-  [P.CRM_MANAGE]: [P.CRM_ARCHIVE, P.CRM_SETTINGS],
+  // Margins, confidential notes and every approval below are never part of an older, wider permission.
+  [P.CRM_READ]: [P.CRM_TEAM, P.CRM_REPORT, P.CRM_CONTRACT_READ],
+  [P.CRM_WRITE]: [P.CRM_DEAL, P.CRM_CLOSE, P.CRM_HANDOFF, P.CRM_AGENT, P.CRM_SURVEY, P.CRM_TENDER, P.CRM_CONTRACT, P.CRM_EMAIL, P.CRM_CAMPAIGN, P.CRM_EXPORT],
+  [P.CRM_MANAGE]: [P.CRM_ARCHIVE, P.CRM_SETTINGS, P.CRM_ASSIGN, P.CRM_SURVEY_APPROVE],
+  // Whoever could already create a site may receive one from Sales.
+  [P.SITE_CREATE]: [P.CRM_HANDOVER],
   [P.USER_UPDATE]: [P.USER_ACCESS, P.USER_STATUS, P.USER_PASSWORD],
 };
 
@@ -423,6 +455,9 @@ export const CONFLICTS: { key: string; en: string; am: string; prepare: Permissi
   { key: 'fuel', en: 'fuel', am: 'ነዳጅ', prepare: [P.FLEET_FUEL_MANAGE], approve: [P.FLEET_FUEL_APPROVE] },
   { key: 'rotation', en: 'rotations', am: 'ሽክርክሪት', prepare: [P.ROTATION_MANAGE, P.ROTATION_GENERATE], approve: [P.ROTATION_APPROVE] },
   { key: 'proforma', en: 'proformas', am: 'ፕሮፎርማ', prepare: [P.PROFORMA_WRITE], approve: [P.PROFORMA_ISSUE] },
+  { key: 'tender', en: 'tenders', am: 'ጨረታ', prepare: [P.CRM_TENDER], approve: [P.CRM_TENDER_APPROVE] },
+  { key: 'agreement', en: 'client agreements', am: 'የደንበኛ ውል', prepare: [P.CRM_CONTRACT], approve: [P.CRM_CONTRACT_APPROVE] },
+  { key: 'campaign', en: 'email campaigns', am: 'የኢሜይል ዘመቻ', prepare: [P.CRM_CAMPAIGN], approve: [P.CRM_CAMPAIGN_APPROVE] },
 ];
 
 const ofKind = (kinds: ActionKind[], modules: string[]) => [...ACTIONS.values()].filter((x) => modules.includes(x.module) && kinds.includes(x.kind)).map((x) => x.key);
@@ -430,7 +465,7 @@ const READ_AND_ASK = ofKind(['view'], ['reports', 'assistant']);
 const BUSINESS = ['hr', 'company', 'operations', 'payroll', 'procurement', 'fleet', 'marketing', 'crm'];
 /** Ready-made starting points. The administrator can still change every tick. */
 export const PRESETS: { key: string; en: string; am: string; noteEn: string; noteAm: string; actions: Permission[] }[] = [
-  { key: 'read-only', en: 'Read only', am: 'ማየት ብቻ', noteEn: 'Sees every module, uses Ask Vital and Reports, changes nothing.', noteAm: 'ሁሉንም ሞጁል ያያል፣ ቪታልን እና ሪፖርትን ይጠቀማል፣ ምንም አይቀይርም።', actions: [...ofKind(['view'], BUSINESS), ...READ_AND_ASK] },
+  { key: 'read-only', en: 'Read only', am: 'ማየት ብቻ', noteEn: 'Sees every module, uses Ask Vital and Reports, changes nothing.', noteAm: 'ሁሉንም ሞጁል ያያል፣ ቪታልን እና ሪፖርትን ይጠቀማል፣ ምንም አይቀይርም።', actions: [...ofKind(['view'], BUSINESS).filter((x) => x !== P.CRM_CONFIDENTIAL), ...READ_AND_ASK] },
   { key: 'reports', en: 'Reports and Ask Vital only', am: 'ሪፖርት እና ቪታል ብቻ', noteEn: 'No module pages, only the reports and the questions.', noteAm: 'የሞጁል ገጾች የሉም፣ ሪፖርት እና ጥያቄ ብቻ።', actions: READ_AND_ASK },
   { key: 'payroll-prepare', en: 'Payroll: prepares', am: 'ደመወዝ፡ አዘጋጅ', noteEn: 'Calculates and submits. Cannot check, approve or pay.', noteAm: 'ያሰላል እና ያቀርባል። ማረጋገጥ፣ ማጽደቅ ወይም መክፈል አይችልም።', actions: [
     P.OFFICE_PAYROLL_READ, P.OFFICE_PAYROLL_CALCULATE, P.OFFICE_PAYROLL_SUBMIT, P.OFFICE_PAYROLL_ENTER_OT, P.OFFICE_PAYROLL_BONUS,
@@ -443,7 +478,10 @@ export const PRESETS: { key: string; en: string; am: string; noteEn: string; not
   { key: 'hr', en: 'HR officer', am: 'የሰው ኃይል ሰራተኛ', noteEn: 'Works on employees, contracts and guarantors. Deletes nothing.', noteAm: 'በሰራተኞች፣ ውል እና ዋሶች ላይ ይሰራል። ምንም አይሰርዝም።', actions: ofKind(['view', 'work'], ['hr']) },
   { key: 'operations', en: 'Operations officer', am: 'የኦፕሬሽን ሰራተኛ', noteEn: 'Assigns guards, records attendance and prepares rotations.', noteAm: 'ጠባቂ ይመድባል፣ ክትትል ይመዘግባል፣ ሽክርክሪት ያዘጋጃል።', actions: [...ofKind(['view', 'work'], ['operations']), P.SITE_READ, P.COMPANY_READ] },
   { key: 'buyer', en: 'Purchasing: prepares', am: 'ግዢ፡ አዘጋጅ', noteEn: 'Prepares quotations and orders. Somebody else approves.', noteAm: 'የዋጋ ጥያቄ እና ትዕዛዝ ያዘጋጃል። ሌላ ሰው ያጸድቃል።', actions: ofKind(['view', 'work'], ['procurement']) },
-  { key: 'sales', en: 'Sales officer', am: 'የሽያጭ ሰራተኛ', noteEn: 'Works on clients, deals and draft proformas.', noteAm: 'በደንበኞች፣ ስምምነቶች እና ረቂቅ ፕሮፎርማ ላይ ይሰራል።', actions: ofKind(['view', 'work'], ['crm', 'marketing']) },
+  { key: 'sales', en: 'Sales officer', am: 'የሽያጭ ሰራተኛ', noteEn: 'Works on clients, their own deals, surveys, tenders and draft proformas. Approves nothing.', noteAm: 'በደንበኞች፣ በራሱ ስምምነቶች፣ ጥናት፣ ጨረታ እና ረቂቅ ፕሮፎርማ ላይ ይሰራል። ምንም አያጸድቅም።',
+    actions: [...ofKind(['view', 'work'], ['crm', 'marketing']).filter((x) => ![P.CRM_TEAM, P.CRM_MARGIN, P.CRM_CONFIDENTIAL].includes(x as any)), P.CRM_CLOSE, P.CRM_HANDOFF, P.CRM_AGENT] },
+  { key: 'sales-manager', en: 'Sales manager', am: 'የሽያጭ ኃላፊ', noteEn: 'Sees every deal and margin, reassigns work and approves bids, agreements and campaigns.', noteAm: 'ሁሉንም ስምምነት እና ትርፍ ያያል፣ ሥራ ይመድባል፣ ጨረታ፣ ውል እና ዘመቻ ያጸድቃል።',
+    actions: [...ofKind(['view', 'approve', 'remove'], ['crm', 'marketing']), P.CRM_WRITE, P.CRM_DEAL, P.CRM_SURVEY, P.CRM_EMAIL, P.CRM_EXPORT, P.PROFORMA_STATUS, P.PROFORMA_CLIENT] },
 ];
 
 /** Old whole-module switches still understood on accounts not yet set up. */
