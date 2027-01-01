@@ -83,12 +83,14 @@ export class GuardMonthlyHoursService {
   /**
    * Upsert the monthly sheet for one guard + site + month.
    * Previous values are kept in changeHistory (never overwritten silently).
+   * An entry with `remove` takes a saved sheet away, for hours entered on the
+   * wrong guard; the audit log keeps what it held.
    */
   static async saveMonthly(
     params: {
       year: number;
       month: number;
-      entries: ({ guardId: string; siteId: string } & MonthlyHoursBucket & { notes?: string })[];
+      entries: ({ guardId: string; siteId: string } & MonthlyHoursBucket & { notes?: string; remove?: boolean })[];
       userId: string;
       source?: string;
     },
@@ -113,14 +115,21 @@ export class GuardMonthlyHoursService {
     }
 
     const saved: { guardId: string; siteId: string; doc: IGuardMonthlyHours; created: boolean }[] = [];
+    const removed: { guardId: string; siteId: string }[] = [];
     const failed: { guardId: string; siteId?: string; message: string }[] = [];
 
     for (const entry of params.entries) {
       try {
         if (!entry.guardId || !entry.siteId) throw ApiError.badRequest('guardId and siteId are required');
-        this.assertBucket(entry);
+        if (entry.remove !== true) this.assertBucket(entry);
         const lock = lockOf(entry);
         if (lock) throw ApiError.conflict(GuardPayrollLockService.message(lock, periodKey, lockAction));
+
+        if (entry.remove === true) {
+          await this.removeMonthly(entry, periodKey, params.userId, auditCtx);
+          removed.push({ guardId: entry.guardId, siteId: entry.siteId });
+          continue;
+        }
         const { assignment } = await this.assertGuardSite(entry.guardId, entry.siteId, params.year, params.month);
 
         const next: MonthlyHoursBucket = {
@@ -213,7 +222,38 @@ export class GuardMonthlyHoursService {
       }
     }
 
-    return { saved, failed };
+    return { saved, removed, failed };
+  }
+
+  /** Take one saved sheet away. No posting is needed: wrong hours may sit at a site the guard never had. */
+  private static async removeMonthly(
+    entry: { guardId: string; siteId: string } & MonthlyHoursBucket,
+    periodKey: string,
+    userId: string,
+    auditCtx?: AuditCtx
+  ) {
+    const { guardId, siteId } = entry;
+    // Only one plain id each: this deletes, so nothing that could match more than one sheet.
+    if (![guardId, siteId].every((id) => typeof id === 'string' && mongoose.isValidObjectId(id))) {
+      throw ApiError.badRequest('guardId and siteId are required');
+    }
+    if (entry.normalHours || entry.sundayHours || entry.otHours) {
+      throw ApiError.badRequest('Leave all hours empty to remove this sheet');
+    }
+    const sheet = await GuardMonthlyHours.findOneAndDelete({ guardId, siteId, periodKey });
+    if (!sheet) return; // already gone
+    await AuditService.log({
+      userId,
+      action: 'GUARD_MONTHLY_HOURS_DELETE',
+      entity: 'GuardMonthlyHours',
+      entityId: String(sheet._id),
+      oldValues: {
+        normalHours: sheet.normalHours, sundayHours: sheet.sundayHours, otHours: sheet.otHours || 0, notes: sheet.notes,
+        periodKey, guardId, siteId, recordedBy: String(sheet.recordedBy),
+      },
+      ipAddress: auditCtx?.ip,
+      userAgent: auditCtx?.ua,
+    });
   }
 
   /** Sum of ACTIVE daily records for the month, grouped by guard+site. */

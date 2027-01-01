@@ -157,6 +157,11 @@ async function main() {
     const mixed = await saveHours([[a2, alpha, 1, 0, 0], [c1, gamma, 192, 32, 3]]);
     check('a mixed sheet saves the open rows and reports the locked one', [mixed.status, mixed.data?.saved.length, mixed.data?.failed.map((f: any) => f.guardId), await storedOt(c1, gamma)], [207, 1, [id(a2.guard)], 3]);
 
+    const remove = (g: any, s: any) => ({ guardId: id(g.guard), siteId: id(s), normalHours: 0, sundayHours: 0, otHours: 0, remove: true });
+    const removal = await api('POST', '/attendance/monthly-sheet', { year: YEAR, month: MONTH, entries: [remove(a1, alpha)] });
+    const removalMixed = await api('POST', '/attendance/monthly-sheet', { year: YEAR, month: MONTH, entries: [remove(a1, beta), { guardId: id(c1.guard), siteId: id(gamma), normalHours: 192, sundayHours: 32, otHours: 3 }] });
+    check('hours of a guard the submitted site pays cannot be removed', [removal.status, removalMixed.status, removalMixed.data?.removed.length, await storedOt(a1, alpha), await storedOt(a1, beta)], [409, 207, 0, 0, 10]);
+
     const sheet = await ok('GET', `/attendance/monthly-sheet?year=${YEAR}&month=${MONTH}`);
     const flags = Object.fromEntries(sheet.rows.map((r: any) => [`${r.guard.employeeCode}@${r.site.siteName}`, r.payrollLock?.siteName ?? null]));
     check('the sheet marks each row with the payroll that locks it', flags, {
