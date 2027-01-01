@@ -1,7 +1,12 @@
 import { Request, Response, NextFunction } from 'express';
 import { EmployeeService } from './employee.service';
 import { DuplicateService } from './duplicate.service';
+import { StaffImportService } from './staffImport.service';
+import { staffTemplate } from './staffImportFile';
+import { ApiError } from '../../../common/ApiError';
 import { AuthUser } from '../../../middleware/auth';
+import { can } from '../../../middleware/rbac';
+import { PERMISSIONS as P } from '../../../types';
 import { Employee } from '../../../models/Employee';
 import { Contract } from '../../../models/Contract';
 
@@ -15,7 +20,47 @@ const csvCell = (value: unknown) => {
   return `"${safe.replace(/"/g, '""')}"`;
 };
 
+/** Each part of a staff list asks for the right that entering it by hand asks for. */
+const importRights = (req: AuthenticatedRequest) => ({
+  pay: can(req.user, P.CONTRACT_CREATE), bank: can(req.user, P.CONTRACT_READ),
+  guarantor: can(req.user, P.GUARANTOR_MANAGE), lists: can(req.user, P.ORGANIZATION_MANAGE),
+});
+const importOptions = ({ body }: Request) => ({
+  calendar: String(body.calendar ?? ''), startForEmpty: String(body.startForEmpty ?? ''),
+  bankForEmpty: String(body.bankForEmpty ?? ''), transport: String(body.transport ?? ''),
+});
+
 export class EmployeeController {
+  static async staffImportTemplate(_req: Request, res: Response, next: NextFunction) {
+    try {
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="staff-to-import.xlsx"');
+      res.send(staffTemplate());
+    } catch (error) { next(error); }
+  }
+
+  static async previewStaffImport(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      if (!req.file?.buffer?.length) throw ApiError.badRequest('Choose the file with the staff first.');
+      res.json({ success: true, data: await StaffImportService.preview(req.file.buffer, importOptions(req), importRights(req)) });
+    } catch (error) { next(error); }
+  }
+
+  static async saveStaffImport(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      if (!req.file?.buffer?.length) throw ApiError.badRequest('Choose the file with the staff first.');
+      let rows: unknown;
+      try { rows = JSON.parse(String(req.body.rows ?? '[]')); } catch { throw ApiError.badRequest('Tick at least one person to add.'); }
+      const data = await StaffImportService.save(
+        req.file.buffer,
+        { options: importOptions(req), digest: String(req.body.digest ?? ''), rows: rows as number[], fileName: String(req.body.fileName ?? '') },
+        importRights(req),
+        { userId: req.user?.userId || '', ip: req.ip, ua: req.get('user-agent') }
+      );
+      res.status(201).json({ success: true, data });
+    } catch (error) { next(error); }
+  }
+
   static async getAll(req: QueryRequest, res: Response, next: NextFunction) {
     try {
       const { page, limit, category, status, search } = req.query;

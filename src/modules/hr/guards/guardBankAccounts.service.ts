@@ -57,18 +57,28 @@ export interface BankPreview {
 interface AuditCtx { userId: string; ip?: string; ua?: string }
 
 const MAX_ROWS = 5000;
-const MIN_DIGITS = 6;
-const MAX_DIGITS = 24;
+export const MIN_DIGITS = 6;
+export const MAX_DIGITS = 24;
 /** An unusual length or beginning is only pointed out next to enough rows of the same bank. */
 const ENOUGH_TO_COMPARE = 5;
 
-const plain = (value: unknown) => String(value ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-const text = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
-const masked = (account?: string | null) => (account ? `•••${account.slice(-4)}` : '');
+export const plain = (value: unknown) => String(value ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+export const text = (value: unknown) => String(value ?? '').replace(/\s+/g, ' ').trim();
+export const masked = (account?: string | null) => (account ? `•••${account.slice(-4)}` : '');
 const guardFullName = (g: { firstName?: string; middleName?: string; lastName?: string }) => [g.firstName, g.middleName, g.lastName].filter(Boolean).join(' ').trim();
 /** Same account whatever the zeros in front; '' when there is nothing to compare. */
-const accountKey = (account: unknown) => String(account ?? '').replace(/\D/g, '').replace(/^0+/, '');
+export const accountKey = (account: unknown) => String(account ?? '').replace(/\D/g, '').replace(/^0+/, '');
 const ethiopic = (value: string) => /[\u1200-\u137F]/.test(value);
+
+/** An account number as it stands in the sheet, and whether Excel kept it as a number. */
+export function readAccount(cell?: xlsx.CellObject): { account: string; storedAsNumber: boolean; cut: boolean } {
+  const storedAsNumber = cell?.t === 'n';
+  const number = storedAsNumber ? Number(cell!.v) : 0;
+  // Excel keeps 15 digits of a number; whatever came after them is gone.
+  const cut = storedAsNumber && (!Number.isInteger(number) || number < 0 || number >= 1e15);
+  const account = storedAsNumber ? (cut ? text(cell!.w ?? cell!.v) : String(number)) : text(cell?.v).replace(/[\s\u00a0-]/g, '');
+  return { account, storedAsNumber, cut };
+}
 
 type Column = 'code' | 'account' | 'bank' | 'name';
 
@@ -112,13 +122,7 @@ function readFile(buffer: Buffer): { sheetName: string; rows: FileRow[] } {
       const value = (r: number, column: Column) => (at.has(column) ? text(cell(r, at.get(column)!)?.v) : '');
       const rows: FileRow[] = [];
       for (let r = head + 1; r <= range.e.r; r += 1) {
-        const accountCell = cell(r, at.get('account')!);
-        const storedAsNumber = accountCell?.t === 'n';
-        const number = storedAsNumber ? Number(accountCell!.v) : 0;
-        // Excel keeps 15 digits of a number; whatever came after them is gone.
-        const cut = storedAsNumber && (!Number.isInteger(number) || number < 0 || number >= 1e15);
-        const account = storedAsNumber ? (cut ? text(accountCell!.w ?? accountCell!.v) : String(number)) : text(accountCell?.v).replace(/[\s\u00a0-]/g, '');
-        const entry = { row: r + 1, code: value(r, 'code').toUpperCase().replace(/\s/g, ''), name: value(r, 'name'), bank: value(r, 'bank'), account, storedAsNumber, cut };
+        const entry = { row: r + 1, code: value(r, 'code').toUpperCase().replace(/\s/g, ''), name: value(r, 'name'), bank: value(r, 'bank'), ...readAccount(cell(r, at.get('account')!)) };
         if (entry.code || entry.account) rows.push(entry);
       }
       if (!rows.length) throw ApiError.badRequest('The list has headings but no guards below them.');

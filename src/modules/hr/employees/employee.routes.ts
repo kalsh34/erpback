@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { EmployeeController } from './employee.controller';
 import { authenticate } from '../../../middleware/auth';
 import { authorize } from '../../../middleware/rbac';
@@ -16,6 +17,11 @@ router.get('/duplicates/scan', authorize(PERMISSIONS.EMPLOYEE_READ), EmployeeCon
 router.post('/duplicates/check', authorize(PERMISSIONS.EMPLOYEE_READ, PERMISSIONS.EMPLOYEE_CREATE), EmployeeController.duplicateCheck);
 router.post('/duplicates/check-guarantor', authorize(PERMISSIONS.EMPLOYEE_READ, PERMISSIONS.GUARANTOR_READ), EmployeeController.guarantorDuplicateCheck);
 router.get('/analytics/summary', authorize(PERMISSIONS.EMPLOYEE_READ), EmployeeController.analytics);
+// Office staff from a spreadsheet; guards have their own import under /guards.
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1 } });
+router.get('/import/template', authorize(PERMISSIONS.EMPLOYEE_IMPORT), EmployeeController.staffImportTemplate);
+router.post('/import/preview', authorize(PERMISSIONS.EMPLOYEE_IMPORT), upload.single('file'), EmployeeController.previewStaffImport);
+router.post('/import/save', authorize(PERMISSIONS.EMPLOYEE_IMPORT), upload.single('file'), EmployeeController.saveStaffImport);
 router.get('/:id/detail', authorize(PERMISSIONS.EMPLOYEE_READ), hideEmployeePay, EmployeeController.getDetail);
 router.get('/', employeesOrNames, hideEmployeePay, EmployeeController.getAll);
 router.get('/:id', employeesOrNames, hideEmployeePay, EmployeeController.getById);
